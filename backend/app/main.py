@@ -1,0 +1,51 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.routes.admin import router as admin_router
+from app.api.routes.auth import router as auth_router
+from app.api.routes.health import router as health_router
+from app.api.routes.review_queue import router as review_queue_router
+from app.api.routes.students import router as students_router
+from app.api.routes.submissions import router as submissions_router
+from app.api.routes.supervisors import router as supervisors_router
+from app.core.config import settings
+from app.db.migrate import run_migrations
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    run_migrations()
+    yield
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title=settings.app_name,
+        version=settings.app_version,
+        docs_url="/api/docs",
+        openapi_url="/api/openapi.json",
+        lifespan=lifespan,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    app.include_router(auth_router, prefix="/api")
+    app.include_router(admin_router, prefix="/api")
+    app.include_router(health_router, prefix="/api")
+    app.include_router(submissions_router, prefix="/api")
+    app.include_router(review_queue_router, prefix="/api")
+    app.include_router(students_router, prefix="/api")
+    app.include_router(supervisors_router, prefix="/api")
+    return app
+
+
+app = create_app()
