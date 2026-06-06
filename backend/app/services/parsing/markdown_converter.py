@@ -58,10 +58,19 @@ def _convert_with_docling(
     original_filename: str,
     source_format: str,
 ) -> MarkdownConversionResult:
-    from docling.datamodel.accelerator_options import AcceleratorOptions
-    from docling.datamodel.base_models import InputFormat
-    from docling.datamodel.pipeline_options import PdfPipelineOptions
-    from docling.document_converter import DocumentConverter, PdfFormatOption
+    try:
+        from docling.datamodel.accelerator_options import AcceleratorOptions
+        from docling.datamodel.base_models import InputFormat
+        from docling.datamodel.pipeline_options import PdfPipelineOptions
+        from docling.document_converter import DocumentConverter, PdfFormatOption
+    except ModuleNotFoundError as exc:
+        if exc.name and exc.name.startswith("docling"):
+            raise RuntimeError(
+                "Docling document conversion is not installed. Install the "
+                "`document-conversion` optional dependency on a supported platform "
+                "to convert PDF or DOCX uploads."
+            ) from exc
+        raise
 
     pdf_options = PdfPipelineOptions(
         accelerator_options=AcceleratorOptions(device="cpu"),

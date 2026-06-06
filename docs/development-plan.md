@@ -238,10 +238,17 @@ Goal:
 
 Implementation status:
 
-- Crossref / DOI reference verification is implemented for extracted references.
-- `POST /api/submissions/{id}/verify-references` verifies references from the latest parsed document.
+- The AI Reference Crawler module is implemented for the MVP as a Crossref / DOI first crawler.
+- `POST /api/submissions/{id}/crawl-references` runs the crawler for references from the latest parsed document.
+- `POST /api/submissions/{id}/verify-references` remains available as a compatibility alias.
+- `POST /api/crawler/jobs` supports cron-style crawler runs over supplied references.
+- `GET /api/crawler/items` lists crawled papers/research papers across jobs, with filters for job, status, review status, and limit.
+- `GET /api/crawler/jobs/{job_id}` returns stored crawler items, source results, and artifacts for HITL review.
+- `GET /api/crawler/artifacts/{artifact_id}/markdown` returns converted Markdown for downloaded open-PDF artifacts.
 - Verification results are stored as `ReferenceVerification` records and surfaced in `GET /api/submissions/{id}/analysis`.
+- Cron crawler results are stored in `crawler_jobs`, `crawler_items`, `crawler_source_results`, and `crawler_artifacts`.
 - Crossref lookup responses are cached by DOI or bibliographic text to reduce repeated external calls.
+- Each verification stores crawler evidence JSON with searched sources, planned-but-disabled sources, indexed source list, and DOI/title/author/year match features.
 - Missing, failed, uncertain, and conflicting matches are explicitly marked for human review.
 
 Backend tasks:
@@ -263,6 +270,8 @@ Deliverables:
 - `ReferenceVerification`
 - Crossref connector.
 - Verification cache.
+- Crawler evidence payload for audit and HITL review.
+- Cron-friendly crawler job API and persisted source/artifact records.
 
 Quality checks:
 

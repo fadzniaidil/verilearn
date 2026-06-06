@@ -26,6 +26,33 @@ select {
   font: inherit;
 }
 
+.form-control,
+.form-select {
+  border: 1px solid #cbd5e1;
+  border-radius: 0.55rem;
+  background-color: #fff;
+  color: #1f2937;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.form-control:focus,
+.form-select:focus {
+  border-color: #14b8a6;
+  box-shadow:
+    inset 0 1px 2px rgba(15, 23, 42, 0.04),
+    0 0 0 0.2rem rgba(20, 184, 166, 0.16);
+}
+
+.form-control:disabled,
+.form-select:disabled {
+  border-color: #e2e8f0;
+  background-color: #f8fafc;
+  color: #94a3b8;
+}
+
 .auth-page {
   min-height: 100vh;
   background:
@@ -526,6 +553,36 @@ select {
 .evidence-list {
   max-height: 24rem;
   overflow-y: auto;
+}
+
+.crawler-evidence {
+  margin-top: 0.65rem;
+}
+
+.evidence-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.65rem;
+  border: 1px solid rgba(203, 213, 225, 0.92);
+  border-radius: 999px;
+  padding: 0.22rem 0.58rem;
+  color: #475569;
+  background: #fff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.evidence-chip-ok {
+  border-color: rgba(20, 184, 166, 0.42);
+  color: #0f766e;
+  background: rgba(20, 184, 166, 0.08);
+}
+
+.evidence-chip-risk {
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #92400e;
+  background: rgba(245, 158, 11, 0.1);
 }
 
 .empty-state {

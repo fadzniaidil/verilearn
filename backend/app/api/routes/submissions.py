@@ -129,6 +129,20 @@ async def post_reference_verification(
         ) from exc
 
 
+@router.post("/{submission_id}/crawl-references", response_model=ReferenceVerificationBatch)
+async def post_reference_crawler(
+    submission_id: str,
+    connection: Connection = Depends(get_connection),
+) -> ReferenceVerificationBatch:
+    try:
+        return verify_references_for_submission(connection, submission_id)
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="Submission analysis with extracted references not found",
+        ) from exc
+
+
 @router.post("/{submission_id}/score", response_model=ScoringResult)
 async def post_submission_score(
     submission_id: str,
