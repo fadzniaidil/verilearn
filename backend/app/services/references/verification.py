@@ -8,10 +8,9 @@ from app.services.references.crossref import (
     CrossrefClient,
     CrossrefLookup,
     CrossrefWork,
-    author_overlap,
     normalize_doi,
-    title_similarity,
 )
+from app.services.references.crawler import AIReferenceCrawler, ReferenceCrawlResult
 
 
 def _new_id() -> str:
@@ -52,10 +51,12 @@ def verify_references_for_submission(connection: Connection, submission_id: str)
     ).fetchall()
 
     client = CrossrefClient()
+    crawler = AIReferenceCrawler()
     verification_ids: list[str] = []
     for reference in reference_rows:
         lookup = _lookup_reference(connection, client, reference)
-        verification_ids.append(_record_verification(connection, reference, lookup))
+        crawl_result = crawler.crawl(reference, lookup)
+        verification_ids.append(_record_verification(connection, reference, crawl_result))
 
     return ReferenceVerificationBatch(
         submission_id=submission_id,
@@ -83,9 +84,13 @@ def _lookup_reference(connection: Connection, client: CrossrefClient, reference:
     return lookup
 
 
-def _record_verification(connection: Connection, reference: dict, lookup: CrossrefLookup) -> str:
+def _record_verification(
+    connection: Connection,
+    reference: dict,
+    crawl_result: ReferenceCrawlResult,
+) -> str:
     verification_id = _new_id()
-    status, confidence, explanation, flags = _assess_match(reference, lookup)
+    lookup = crawl_result.lookup
     work = lookup.work
     cache_id = _cache_id_for_lookup(connection, lookup.lookup_key)
 
@@ -107,25 +112,28 @@ def _record_verification(connection: Connection, reference: dict, lookup: Crossr
               matched_venue,
               confidence,
               match_explanation,
-              uncertainty_flags
+              uncertainty_flags,
+              evidence_json
             )
-            VALUES (%s, %s, %s, %s, 'crossref', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb)
             """,
             (
                 verification_id,
                 reference["id"],
                 reference["parsed_document_id"],
                 reference["thesis_version_id"],
+                crawl_result.source,
                 cache_id,
-                status,
+                crawl_result.status,
                 work.doi if work else None,
                 work.title if work else None,
                 work.authors_text if work else None,
                 work.publication_year if work else None,
                 work.venue if work else None,
-                confidence,
-                explanation,
-                json.dumps(flags),
+                crawl_result.confidence,
+                crawl_result.explanation,
+                json.dumps(crawl_result.uncertainty_flags),
+                json.dumps(crawl_result.evidence_json),
             ),
         )
         connection.execute(
@@ -141,56 +149,17 @@ def _record_verification(connection: Connection, reference: dict, lookup: Crossr
                 json.dumps(
                     {
                         "reference_id": reference["id"],
-                        "status": status,
-                        "confidence": confidence,
-                        "uncertainty_flags": flags,
+                        "crawler_module": "ai_reference_crawler",
+                        "status": crawl_result.status,
+                        "confidence": crawl_result.confidence,
+                        "indexed_sources": crawl_result.indexed_sources,
+                        "uncertainty_flags": crawl_result.uncertainty_flags,
                     }
                 ),
             ),
         )
 
     return verification_id
-
-
-def _assess_match(reference: dict, lookup: CrossrefLookup) -> tuple[str, float, str, list[str]]:
-    flags: list[str] = []
-    if lookup.error_message:
-        return "lookup_failed", 0.0, lookup.error_message, ["crossref_lookup_failed"]
-    if lookup.work is None:
-        return "not_found", 0.0, "No Crossref work matched this reference.", ["crossref_not_found"]
-
-    work = lookup.work
-    doi_matches = bool(reference["doi"] and work.doi and normalize_doi(reference["doi"]) == normalize_doi(work.doi))
-    title_score = title_similarity(reference["title"], work.title)
-    author_score = author_overlap(reference["authors_text"], work.authors_text)
-    year_matches = bool(reference["publication_year"] and work.publication_year == reference["publication_year"])
-    year_conflicts = bool(reference["publication_year"] and work.publication_year and work.publication_year != reference["publication_year"])
-
-    confidence = 0.1
-    if doi_matches:
-        confidence += 0.62
-    confidence += title_score * 0.22
-    confidence += author_score * 0.08
-    if year_matches:
-        confidence += 0.08
-    if year_conflicts:
-        confidence -= 0.2
-        flags.append("publication_year_conflict")
-    if reference["doi"] and not doi_matches:
-        flags.append("doi_conflict")
-
-    confidence = round(max(0.0, min(confidence, 0.99)), 3)
-
-    if "doi_conflict" in flags or "publication_year_conflict" in flags:
-        return "conflict", confidence, "Crossref metadata conflicts with extracted reference metadata.", flags
-    if confidence >= 0.82:
-        return "verified", confidence, "Crossref metadata strongly matches the extracted reference.", flags
-    if confidence >= 0.45:
-        flags.append("low_match_confidence")
-        return "uncertain", confidence, "Crossref returned a possible match, but confidence is not high enough for automatic approval.", flags
-
-    flags.append("weak_crossref_match")
-    return "uncertain", confidence, "Crossref returned metadata, but the extracted reference only weakly matches it.", flags
 
 
 def _get_cached_lookup(connection: Connection, lookup_key: str) -> CrossrefLookup | None:
@@ -272,6 +241,7 @@ def _get_verification(connection: Connection, verification_id: str) -> Reference
           confidence,
           match_explanation,
           uncertainty_flags,
+          evidence_json,
           created_at
         FROM reference_verifications
         WHERE id = %s

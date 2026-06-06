@@ -194,6 +194,17 @@ Output:
 - Similarity match confidence.
 - Indexing source list.
 
+MVP implementation note:
+
+- The initial crawler is Crossref / DOI first.
+- Scopus, IEEE Xplore, ACM Digital Library, and Google Scholar are represented as planned but disabled sources until API access and usage rules are configured.
+- Each verification stores crawler evidence, match features, searched sources, disabled sources, indexed sources, confidence, and uncertainty flags for supervisor review.
+- Missing, low-confidence, conflicting, or failed crawler results remain review-worthy and must not become final academic judgement.
+- The explicit backend crawler route is `POST /api/submissions/{id}/crawl-references`; `POST /api/submissions/{id}/verify-references` remains available as a compatibility alias.
+- Cron-oriented crawler jobs use `POST /api/crawler/jobs`, `GET /api/crawler/items`, `GET /api/crawler/jobs/{job_id}`, and `GET /api/crawler/artifacts/{artifact_id}/markdown`.
+- Crawler jobs store metadata crawl results, per-source search results, similarity signals, existence validation, optional open-PDF artifacts, and Markdown conversion state.
+- Downloading is limited to openly reachable PDF URLs exposed by compliant source metadata or approved API responses; the crawler must not bypass paywalls or scrape sources against their terms.
+
 #### 2.5 AI Preliminary Risk Classification
 
 Responsibilities:
@@ -552,6 +563,11 @@ Suggested endpoints:
 | GET | `/api/submissions/{id}` | View submission details. |
 | POST | `/api/submissions/{id}/analyze` | Start AI analysis. |
 | GET | `/api/submissions/{id}/analysis` | Retrieve analysis results. |
+| POST | `/api/submissions/{id}/crawl-references` | Run the AI Reference Crawler for extracted references. |
+| POST | `/api/crawler/jobs` | Run a cron-friendly crawler job over supplied references. |
+| GET | `/api/crawler/items` | List crawled papers/research papers for HITL review. |
+| GET | `/api/crawler/jobs/{job_id}` | Retrieve stored crawler results for HITL review. |
+| GET | `/api/crawler/artifacts/{artifact_id}/markdown` | Retrieve converted crawler artifact Markdown. |
 | GET | `/api/review-queue` | List flagged submissions for supervisors. |
 | GET | `/api/review-queue/{id}` | View review item details. |
 | POST | `/api/review-queue/{id}/decision` | Submit expert decision. |

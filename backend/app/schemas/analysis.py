@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class CitationDetail(BaseModel):
@@ -41,6 +41,7 @@ class ReferenceVerificationDetail(BaseModel):
     confidence: float
     match_explanation: str
     uncertainty_flags: list[str]
+    evidence_json: dict = Field(default_factory=dict)
     created_at: datetime
 
 

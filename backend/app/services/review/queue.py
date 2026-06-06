@@ -290,6 +290,7 @@ def _get_parsed_document(connection: Connection, parsed_document_id: str) -> Par
           confidence,
           match_explanation,
           uncertainty_flags,
+          evidence_json,
           created_at
         FROM reference_verifications
         WHERE parsed_document_id = %s

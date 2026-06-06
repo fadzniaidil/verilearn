@@ -23,6 +23,7 @@ import {
   fetchThesisVersionMarkdown,
   scoreSubmission,
   type ParsedDocumentDetail,
+  type ReferenceVerificationDetail,
   type ScoringResult,
   type SubmissionDetail,
   uploadThesisVersion,
@@ -2113,10 +2114,7 @@ function ReviewDetailPanel(props: {
               </p>
               <p className="text-xs text-secondary mb-1">{reference.raw_text}</p>
               {reference.latest_verification && (
-                <span className="badge bg-gradient-secondary">
-                  {reference.latest_verification.status} ·{' '}
-                  {Math.round(reference.latest_verification.confidence * 100)}%
-                </span>
+                <CrawlerEvidenceSummary verification={reference.latest_verification} />
               )}
             </div>
           ))}
@@ -2151,6 +2149,69 @@ function ReviewDetailPanel(props: {
           </>
         )}
       </div>
+    </div>
+  )
+}
+
+function CrawlerEvidenceSummary({
+  verification,
+}: {
+  verification: ReferenceVerificationDetail
+}) {
+  const evidence = verification.evidence_json ?? {}
+  const matchFeatures = evidence.match_features ?? {}
+  const indexedSources = evidence.indexed_sources ?? []
+  const searchedSources = evidence.searched_sources ?? [verification.source]
+  const disabledSources = evidence.disabled_sources ?? []
+  const titleSimilarity =
+    typeof matchFeatures.title_similarity === 'number'
+      ? Math.round(matchFeatures.title_similarity * 100)
+      : null
+  const authorOverlap =
+    typeof matchFeatures.author_overlap === 'number'
+      ? Math.round(matchFeatures.author_overlap * 100)
+      : null
+
+  return (
+    <div className="crawler-evidence">
+      <div className="d-flex flex-wrap align-items-center gap-2">
+        <span className="badge bg-gradient-secondary">
+          {verification.status} · {Math.round(verification.confidence * 100)}%
+        </span>
+        <span className="evidence-chip">Searched: {searchedSources.join(', ')}</span>
+        <span className="evidence-chip">
+          Indexed: {indexedSources.length ? indexedSources.join(', ') : 'none'}
+        </span>
+      </div>
+      <div className="d-flex flex-wrap gap-2 mt-2">
+        <span className={`evidence-chip ${matchFeatures.doi_match ? 'evidence-chip-ok' : ''}`}>
+          DOI {matchFeatures.doi_match ? 'match' : 'not matched'}
+        </span>
+        {titleSimilarity !== null && (
+          <span className="evidence-chip">Title {titleSimilarity}%</span>
+        )}
+        {authorOverlap !== null && (
+          <span className="evidence-chip">Author {authorOverlap}%</span>
+        )}
+        <span
+          className={`evidence-chip ${
+            matchFeatures.publication_year_match ? 'evidence-chip-ok' : ''
+          } ${matchFeatures.publication_year_conflict ? 'evidence-chip-risk' : ''}`}
+        >
+          Year{' '}
+          {matchFeatures.publication_year_conflict
+            ? 'conflict'
+            : matchFeatures.publication_year_match
+              ? 'match'
+              : 'not matched'}
+        </span>
+      </div>
+      {disabledSources.length > 0 && (
+        <p className="text-xs text-secondary mt-2 mb-0">
+          Planned sources not checked: {disabledSources.map((source) => source.source).join(', ')}.
+        </p>
+      )}
+      <p className="text-xs text-secondary mt-2 mb-0">{verification.match_explanation}</p>
     </div>
   )
 }

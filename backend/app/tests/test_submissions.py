@@ -27,6 +27,10 @@ def client(tmp_path) -> Iterator[TestClient]:
                 """
                 TRUNCATE
                   audit_events,
+                  crawler_artifacts,
+                  crawler_source_results,
+                  crawler_items,
+                  crawler_jobs,
                   student_supervisor_assignments,
                   student_feedback,
                   expert_decisions,
@@ -117,6 +121,8 @@ def test_create_submission_and_upload_versions(client: TestClient) -> None:
 
 
 def test_upload_docx_creates_markdown_review_copy(client: TestClient) -> None:
+    pytest.importorskip("docling")
+
     create_response = client.post(
         "/api/submissions",
         json={
@@ -465,12 +471,18 @@ def test_verify_references_matches_crossref_metadata(client: TestClient, monkeyp
     assert verification_batch["verifications"][0]["status"] == "verified"
     assert verification_batch["verifications"][0]["matched_doi"] == "10.1234/example.2021.55"
     assert verification_batch["verifications"][0]["confidence"] >= 0.82
+    evidence = verification_batch["verifications"][0]["evidence_json"]
+    assert evidence["module"] == "ai_reference_crawler"
+    assert evidence["indexed_sources"] == ["crossref"]
+    assert evidence["match_features"]["doi_match"] is True
+    assert "scopus" in [source["source"] for source in evidence["disabled_sources"]]
     assert verification_batch["verifications"][1]["status"] in {"verified", "uncertain"}
 
     analysis_response = client.get(f"/api/submissions/{submission_id}/analysis")
     assert analysis_response.status_code == 200
     latest = analysis_response.json()["analyses"][0]
     assert latest["references"][0]["latest_verification"]["status"] == "verified"
+    assert latest["references"][0]["latest_verification"]["evidence_json"]["searched_sources"] == ["crossref"]
 
 
 def test_reference_verification_uses_crossref_cache(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -485,6 +497,88 @@ def test_reference_verification_uses_crossref_cache(client: TestClient, monkeypa
     assert fake_client.doi_calls == 1
     assert fake_client.bibliographic_calls == 1
     assert len(second_response.json()["verifications"]) == 2
+
+
+def test_crawl_references_endpoint_returns_crawler_evidence(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_fake_crossref(monkeypatch)
+    submission_id = _create_analyzed_submission(client, student_email="aina-crawler@example.com")
+
+    response = client.post(f"/api/submissions/{submission_id}/crawl-references")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["submission_id"] == submission_id
+    assert len(payload["verifications"]) == 2
+    evidence = payload["verifications"][0]["evidence_json"]
+    assert evidence["module"] == "ai_reference_crawler"
+    assert evidence["searched_sources"] == ["crossref"]
+    assert "crossref" in evidence["target_sources"]
+    assert "google_scholar" in [source["source"] for source in evidence["disabled_sources"]]
+
+
+def test_crawler_job_route_stores_reviewable_source_results(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_fake_job_crossref(monkeypatch)
+
+    response = client.post(
+        "/api/crawler/jobs",
+        json={
+            "trigger_source": "cron",
+            "download_pdfs": False,
+            "sources": [
+                "crossref",
+                "doi",
+                "scopus",
+                "ieee_xplore",
+                "acm_digital_library",
+                "google_scholar",
+            ],
+            "references": [
+                {
+                    "raw_text": "Smith, J. (2021). Detecting hallucinated academic references. Journal of Academic Integrity. https://doi.org/10.1234/example.2021.55",
+                    "title": "Detecting hallucinated academic references",
+                    "authors_text": "Smith, J.",
+                    "doi": "10.1234/example.2021.55",
+                    "publication_year": 2021,
+                    "venue": "Journal of Academic Integrity",
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 201
+    job = response.json()
+    assert job["trigger_source"] == "cron"
+    assert job["status"] == "review_required"
+    assert len(job["items"]) == 1
+    item = job["items"][0]
+    assert item["review_status"] == "pending_human_review"
+    assert item["existence_status"] == "exists"
+    assert "crossref" in item["indexed_sources_json"]
+    assert item["similarity_json"]["doi_match"] is True
+    source_statuses = {
+        result["source"]: result["status"] for result in item["source_results"]
+    }
+    assert source_statuses["crossref"] == "found"
+    assert source_statuses["doi"] == "found"
+    assert source_statuses["scopus"] == "not_configured"
+    assert source_statuses["ieee_xplore"] == "not_configured"
+    assert source_statuses["acm_digital_library"] == "not_configured"
+    assert source_statuses["google_scholar"] == "not_configured"
+
+    detail_response = client.get(f"/api/crawler/jobs/{job['id']}")
+    assert detail_response.status_code == 200
+    assert detail_response.json()["id"] == job["id"]
+
+    list_response = client.get(
+        "/api/crawler/items",
+        params={"review_status": "pending_human_review", "limit": 10},
+    )
+    assert list_response.status_code == 200
+    items = list_response.json()["items"]
+    assert len(items) == 1
+    assert items[0]["id"] == item["id"]
+    assert items[0]["title"] == "Detecting hallucinated academic references"
+    assert items[0]["source_results"][0]["source"] == "crossref"
 
 
 def test_score_low_risk_verified_references_auto_approves(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -797,6 +891,15 @@ def _install_fake_crossref(monkeypatch: pytest.MonkeyPatch) -> "_FakeCrossrefCli
     fake_client = _FakeCrossrefClient()
     monkeypatch.setattr(
         "app.services.references.verification.CrossrefClient",
+        lambda: fake_client,
+    )
+    return fake_client
+
+
+def _install_fake_job_crossref(monkeypatch: pytest.MonkeyPatch) -> "_FakeCrossrefClient":
+    fake_client = _FakeCrossrefClient()
+    monkeypatch.setattr(
+        "app.services.references.job_crawler.CrossrefClient",
         lambda: fake_client,
     )
     return fake_client

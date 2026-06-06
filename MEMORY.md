@@ -29,6 +29,8 @@ Backend:
 - FastAPI
 - Target runtime: Python 3.12
 - Persistence style: raw SQL, not SQLAlchemy or another ORM
+- Default local database: PostgreSQL at `postgresql://root@localhost:5432/hitl_svf`
+- Docling document conversion is an optional backend extra named `document-conversion`; keep default installs able to run without it on Intel macOS.
 
 Local environment observed on 2026-06-02:
 
@@ -163,6 +165,14 @@ Planned endpoints:
 - Reference rows use the database table name `document_references` to avoid the PostgreSQL `REFERENCES` keyword while preserving the domain vocabulary `Reference` in schemas/UI.
 - Milestone 4 verifies extracted references against Crossref using DOI lookup when a DOI exists and bibliographic lookup otherwise.
 - Crossref lookup responses are cached in `crossref_lookup_cache`; each verification still creates a `reference_verifications` record for auditability.
+- The AI Reference Crawler module is currently Crossref-first and stores `reference_verifications.evidence_json` with searched sources, disabled planned sources, indexed sources, and DOI/title/author/year match features.
+- `POST /api/submissions/{id}/crawl-references` is the explicit crawler API; `POST /api/submissions/{id}/verify-references` remains available as a compatibility alias.
+- `POST /api/crawler/jobs` is the cron-friendly crawler job API for supplied references; `GET /api/crawler/jobs/{job_id}` exposes stored crawler items, source results, and artifacts for HITL review.
+- `GET /api/crawler/items` lists crawled papers/research papers across jobs and supports `job_id`, `review_status`, `status`, and `limit` query filters.
+- `GET /api/crawler/artifacts/{artifact_id}/markdown` returns converted Markdown for downloaded crawler PDFs when conversion succeeds.
+- Crawler job persistence uses `crawler_jobs`, `crawler_items`, `crawler_source_results`, and `crawler_artifacts`.
+- Scopus, IEEE Xplore, ACM Digital Library, and Google Scholar are planned but disabled until API access and usage rules are configured.
+- PDF downloads must be limited to openly reachable URLs from compliant metadata/API responses; do not bypass paywalls or scrape prohibited sources.
 - Verification states include `verified`, `not_found`, `uncertain`, `conflict`, and `lookup_failed`; anything except high-confidence `verified` remains review-worthy.
 - Milestone 5 stores `rubric_scores`, `risk_assessments`, and `review_queue_items`.
 - `POST /api/submissions/{id}/score` scores the latest parsed document and routes the submission.
