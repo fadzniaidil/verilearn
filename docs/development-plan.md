@@ -12,7 +12,7 @@ Primary source: `docs/project-plan.md`.
 - Keep the system auditable, explainable, and safe for academic use.
 - Preserve human review for medium-risk, high-risk, low-confidence, or conflicting cases.
 - Keep frontend and backend independently runnable during development.
-- Build simple foundations first, then improve crawler depth, analytics, and model feedback.
+- Build simple foundations first, then improve verification depth, analytics, and model feedback.
 
 ## Technology Stack
 
@@ -120,7 +120,7 @@ docs/
 - Keep the first version boring and auditable.
 - Store every thesis upload as a versioned record.
 - Store analysis outputs against a specific thesis version.
-- Keep parsing, crawling, scoring, routing, review, and feedback as separate modules.
+- Keep parsing, reference verification, scoring, routing, review, and feedback as separate modules.
 - Use raw SQL through focused data-access modules; do not introduce SQLAlchemy.
 - Cache external reference verification results.
 - Never silently discard uncertain verification output.
@@ -238,22 +238,15 @@ Goal:
 
 Implementation status:
 
-- The AI Reference Crawler module is implemented for the MVP as a Crossref / DOI first crawler.
-- `POST /api/submissions/{id}/crawl-references` runs the crawler for references from the latest parsed document.
-- `POST /api/submissions/{id}/verify-references` remains available as a compatibility alias.
-- `POST /api/crawler/jobs` supports cron-style crawler runs over supplied references.
-- `GET /api/crawler/items` lists crawled papers/research papers across jobs, with filters for job, status, review status, and limit.
-- `GET /api/crawler/jobs/{job_id}` returns stored crawler items, source results, and artifacts for HITL review.
-- `GET /api/crawler/artifacts/{artifact_id}/markdown` returns converted Markdown for downloaded open-PDF artifacts.
+- `POST /api/submissions/{id}/verify-references` verifies references from the latest parsed document.
 - Verification results are stored as `ReferenceVerification` records and surfaced in `GET /api/submissions/{id}/analysis`.
-- Cron crawler results are stored in `crawler_jobs`, `crawler_items`, `crawler_source_results`, and `crawler_artifacts`.
 - Crossref lookup responses are cached by DOI or bibliographic text to reduce repeated external calls.
-- Each verification stores crawler evidence JSON with searched sources, planned-but-disabled sources, indexed source list, and DOI/title/author/year match features.
+- Each verification stores evidence JSON with lookup details and DOI/title/author/year match features.
 - Missing, failed, uncertain, and conflicting matches are explicitly marked for human review.
 
 Backend tasks:
 
-- Add reference crawler service.
+- Add reference verification service.
 - Query Crossref / DOI.
 - Match metadata by DOI, title, author, venue, and year.
 - Store verification state and confidence.
@@ -270,8 +263,7 @@ Deliverables:
 - `ReferenceVerification`
 - Crossref connector.
 - Verification cache.
-- Crawler evidence payload for audit and HITL review.
-- Cron-friendly crawler job API and persisted source/artifact records.
+- Verification evidence payload for audit and HITL review.
 
 Quality checks:
 
@@ -355,7 +347,7 @@ Frontend tasks:
 
 - Build supervisor review queue.
 - Build review detail screen.
-- Show flagged content, crawler evidence, rubric score, risk, confidence, and explanation.
+- Show flagged content, verification evidence, rubric score, risk, confidence, and explanation.
 - Build expert decision form.
 
 Deliverables:
@@ -472,7 +464,7 @@ Quality checks:
 3. Backend stores file metadata and audit event.
 4. Student or system starts analysis.
 5. Parser extracts citations and references.
-6. Reference crawler verifies references.
+6. Reference verifier verifies references.
 7. Rubric scoring calculates scores.
 8. Routing decides auto-approval or review queue.
 9. Supervisor reviews flagged cases.
@@ -483,7 +475,7 @@ Quality checks:
 - Use typed Pydantic schemas for every public API.
 - Return clear status codes.
 - Keep API responses consistent.
-- Add tests for scoring and routing before expanding crawler complexity.
+- Add tests for scoring and routing before expanding verification complexity.
 - Log external API failures without exposing sensitive thesis content.
 - Use explicit statuses: pending, analyzing, completed, failed, review_required, approved, rejected, revision_required.
 

@@ -3,10 +3,7 @@ from uuid import uuid4
 
 from psycopg import Connection
 
-from app.schemas.admin import (
-    StudentSupervisorAssignmentCreate,
-    StudentSupervisorAssignmentDetail,
-)
+from app.schemas.admin import StudentSupervisorAssignmentCreate, StudentSupervisorAssignmentDetail
 
 
 def _new_id() -> str:
@@ -140,3 +137,4 @@ def get_assignment(
     if row is None:
         raise KeyError(assignment_id)
     return StudentSupervisorAssignmentDetail(**row)
+

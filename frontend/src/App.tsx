@@ -220,7 +220,6 @@ function App() {
   const [assignmentForm, setAssignmentForm] = useState<AssignmentFormState>(
     initialAssignmentForm,
   )
-
   const [isCreating, setIsCreating] = useState(false)
   const [isUploading, setIsUploading] = useState(false)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
@@ -2114,7 +2113,7 @@ function ReviewDetailPanel(props: {
               </p>
               <p className="text-xs text-secondary mb-1">{reference.raw_text}</p>
               {reference.latest_verification && (
-                <CrawlerEvidenceSummary verification={reference.latest_verification} />
+                <VerificationEvidenceSummary verification={reference.latest_verification} />
               )}
             </div>
           ))}
@@ -2153,16 +2152,14 @@ function ReviewDetailPanel(props: {
   )
 }
 
-function CrawlerEvidenceSummary({
+function VerificationEvidenceSummary({
   verification,
 }: {
   verification: ReferenceVerificationDetail
 }) {
   const evidence = verification.evidence_json ?? {}
   const matchFeatures = evidence.match_features ?? {}
-  const indexedSources = evidence.indexed_sources ?? []
-  const searchedSources = evidence.searched_sources ?? [verification.source]
-  const disabledSources = evidence.disabled_sources ?? []
+  const source = evidence.source ?? verification.source
   const titleSimilarity =
     typeof matchFeatures.title_similarity === 'number'
       ? Math.round(matchFeatures.title_similarity * 100)
@@ -2173,15 +2170,13 @@ function CrawlerEvidenceSummary({
       : null
 
   return (
-    <div className="crawler-evidence">
+    <div className="verification-evidence">
       <div className="d-flex flex-wrap align-items-center gap-2">
         <span className="badge bg-gradient-secondary">
           {verification.status} · {Math.round(verification.confidence * 100)}%
         </span>
-        <span className="evidence-chip">Searched: {searchedSources.join(', ')}</span>
-        <span className="evidence-chip">
-          Indexed: {indexedSources.length ? indexedSources.join(', ') : 'none'}
-        </span>
+        <span className="evidence-chip">Source: {source}</span>
+        <span className="evidence-chip">Lookup: {evidence.lookup_type ?? 'unknown'}</span>
       </div>
       <div className="d-flex flex-wrap gap-2 mt-2">
         <span className={`evidence-chip ${matchFeatures.doi_match ? 'evidence-chip-ok' : ''}`}>
@@ -2206,11 +2201,6 @@ function CrawlerEvidenceSummary({
               : 'not matched'}
         </span>
       </div>
-      {disabledSources.length > 0 && (
-        <p className="text-xs text-secondary mt-2 mb-0">
-          Planned sources not checked: {disabledSources.map((source) => source.source).join(', ')}.
-        </p>
-      )}
       <p className="text-xs text-secondary mt-2 mb-0">{verification.match_explanation}</p>
     </div>
   )

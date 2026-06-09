@@ -2,7 +2,7 @@
 
 ## Stable Project Context
 
-The repository is for HITL-SVF: an AI hallucination vs student inattention detection framework with an AI reference crawler and human-in-the-loop verification.
+The repository is for HITL-SVF: an AI hallucination vs student inattention detection framework with an AI-assisted reference verification and human-in-the-loop review.
 
 The project plan lives at `docs/project-plan.md` and is currently the main source of truth.
 
@@ -73,7 +73,8 @@ Build first:
 
 Defer:
 
-- Multi-source crawler beyond Crossref.
+- Multi-source verification beyond Crossref.
+- Standalone reference-discovery routes, runtime source settings, and PDF download indexing were removed on 2026-06-08.
 - Full claim-evidence analysis.
 - Advanced inattention pattern detection.
 - Model retraining loop.
@@ -100,7 +101,7 @@ Routing:
 - Low risk with low confidence goes to human review.
 - Medium risk goes to human review.
 - High risk goes to human review and should be prioritized.
-- Conflicting crawler, model, or rubric results go to human review.
+- Conflicting verification, model, or rubric results go to human review.
 
 ## Data Vocabulary
 
@@ -165,15 +166,12 @@ Planned endpoints:
 - Reference rows use the database table name `document_references` to avoid the PostgreSQL `REFERENCES` keyword while preserving the domain vocabulary `Reference` in schemas/UI.
 - Milestone 4 verifies extracted references against Crossref using DOI lookup when a DOI exists and bibliographic lookup otherwise.
 - Crossref lookup responses are cached in `crossref_lookup_cache`; each verification still creates a `reference_verifications` record for auditability.
-- The AI Reference Crawler module is currently Crossref-first and stores `reference_verifications.evidence_json` with searched sources, disabled planned sources, indexed sources, and DOI/title/author/year match features.
-- `POST /api/submissions/{id}/crawl-references` is the explicit crawler API; `POST /api/submissions/{id}/verify-references` remains available as a compatibility alias.
-- `POST /api/crawler/jobs` is the cron-friendly crawler job API for supplied references; `GET /api/crawler/jobs/{job_id}` exposes stored crawler items, source results, and artifacts for HITL review.
-- `GET /api/crawler/items` lists crawled papers/research papers across jobs and supports `job_id`, `review_status`, `status`, and `limit` query filters.
-- `GET /api/crawler/artifacts/{artifact_id}/markdown` returns converted Markdown for downloaded crawler PDFs when conversion succeeds.
-- Crawler job persistence uses `crawler_jobs`, `crawler_items`, `crawler_source_results`, and `crawler_artifacts`.
-- Scopus, IEEE Xplore, ACM Digital Library, and Google Scholar are planned but disabled until API access and usage rules are configured.
-- PDF downloads must be limited to openly reachable URLs from compliant metadata/API responses; do not bypass paywalls or scrape prohibited sources.
+- The Crossref/DOI reference verification service stores `reference_verifications.evidence_json` with lookup details and DOI/title/author/year match features.
+- `POST /api/submissions/{id}/verify-references` is the reference verification API.
 - Verification states include `verified`, `not_found`, `uncertain`, `conflict`, and `lookup_failed`; anything except high-confidence `verified` remains review-worthy.
+- The standalone `crawl-backend` search/DOI/download workflow has been integrated into the main FastAPI app under `/api/v1/crawl`; it stores downloaded/indexed open-access paper metadata in `reference_crawler_papers` and audit events, but it is supporting evidence only, not autonomous academic judgement.
+- The crawler targets legal/open-access sources first: Crossref, arXiv, OpenAlex, and Unpaywall, with optional Scopus/IEEE/SerpAPI credentials. Do not add Sci-Hub or access-bypass sources; mark restricted/paywalled results as review-worthy instead.
+- `/api/v1/crawl/search` defaults `full_text_only` to true and enriches DOI/abstract links into open-access PDF URLs where possible.
 - Milestone 5 stores `rubric_scores`, `risk_assessments`, and `review_queue_items`.
 - `POST /api/submissions/{id}/score` scores the latest parsed document and routes the submission.
 - Relevance scoring is currently a limited MVP proxy based on citation/reference coverage and carries `limited_relevance_analysis` so future sessions remember this is not claim-evidence analysis.
@@ -195,7 +193,7 @@ Planned endpoints:
 - Preserve thesis upload versions and audit history.
 - Store expert decisions, comments, overrides, and timestamps.
 - Use raw SQL for database persistence and keep queries parameterized, explicit, and auditable.
-- Cache reference crawler results where possible.
+- Cache Crossref/DOI verification results where possible.
 - External academic APIs may have limits, so start with Crossref / DOI.
 - Protect student data and avoid unnecessary external sharing of full thesis content.
 - Every project change should be logged in `.logs/<YYYY-MM-DD>_<changes>.md` with changed files, summary, verification, and notes.

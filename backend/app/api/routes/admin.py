@@ -6,7 +6,9 @@ from app.schemas.admin import (
     StudentSupervisorAssignmentCreate,
     StudentSupervisorAssignmentDetail,
 )
-from app.services.admin import assign_student_to_supervisor
+from app.services.admin import (
+    assign_student_to_supervisor,
+)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 

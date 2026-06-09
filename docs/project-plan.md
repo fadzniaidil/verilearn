@@ -44,7 +44,7 @@ Development notes:
 
 - Detect hallucinated or invalid academic references in student thesis drafts.
 - Analyze claim-evidence alignment, argument consistency, citation quality, and factual reliability.
-- Automatically crawl and verify references using trusted academic sources and APIs.
+- Automatically verify references using trusted academic sources and APIs.
 - Assign risk scores that help prioritize expert review.
 - Route low-risk submissions for automatic approval and medium/high-risk submissions for supervisor review.
 - Store all decisions, rubric scores, references, and audit records for traceability.
@@ -57,7 +57,7 @@ Development notes:
 
 - Thesis draft upload and version tracking.
 - Citation extraction and text segmentation.
-- Reference metadata crawling and verification.
+- Reference metadata verification.
 - Preliminary risk classification.
 - Rubric-based scoring for reference quality.
 - Supervisor review queue and expert validation interface.
@@ -170,46 +170,39 @@ Output:
 - Citation-to-text mappings.
 - Preprocessed thesis sections.
 
-#### 2.4 AI Reference Crawler Module
+#### 2.4 Reference Verification Module
 
 Responsibilities:
 
-- Crawl reference metadata.
-- Search multiple academic sources.
+- Verify reference metadata through configured academic APIs.
 - Match references by title, author, DOI, venue, and publication year.
-- Validate source existence and indexing status.
+- Validate source existence and metadata consistency.
 
 Target sources:
 
 - Crossref / DOI
-- Scopus API
-- IEEE Xplore
-- ACM Digital Library
-- Google Scholar
 
 Output:
 
 - Verified reference metadata.
 - Existence status.
 - Similarity match confidence.
-- Indexing source list.
 
 MVP implementation note:
 
-- The initial crawler is Crossref / DOI first.
-- Scopus, IEEE Xplore, ACM Digital Library, and Google Scholar are represented as planned but disabled sources until API access and usage rules are configured.
-- Each verification stores crawler evidence, match features, searched sources, disabled sources, indexed sources, confidence, and uncertainty flags for supervisor review.
-- Missing, low-confidence, conflicting, or failed crawler results remain review-worthy and must not become final academic judgement.
-- The explicit backend crawler route is `POST /api/submissions/{id}/crawl-references`; `POST /api/submissions/{id}/verify-references` remains available as a compatibility alias.
-- Cron-oriented crawler jobs use `POST /api/crawler/jobs`, `GET /api/crawler/items`, `GET /api/crawler/jobs/{job_id}`, and `GET /api/crawler/artifacts/{artifact_id}/markdown`.
-- Crawler jobs store metadata crawl results, per-source search results, similarity signals, existence validation, optional open-PDF artifacts, and Markdown conversion state.
-- Downloading is limited to openly reachable PDF URLs exposed by compliant source metadata or approved API responses; the crawler must not bypass paywalls or scrape sources against their terms.
+- The initial verifier is Crossref / DOI first.
+- Each verification stores evidence JSON, match features, confidence, and uncertainty flags for supervisor review.
+- Missing, low-confidence, conflicting, or failed verification results remain review-worthy and must not become final academic judgement.
+- The backend route is `POST /api/submissions/{id}/verify-references`.
+- A crawler support API now exists at `/api/v1/crawl` for Crossref/DOI lookup, arXiv and OpenAlex open-access search, optional Scopus/IEEE/SerpAPI-backed search, Unpaywall OA resolution, and open-access PDF download/indexing. Its stored metadata supports supervisor evidence gathering and does not replace the Crossref verification/routing workflow.
+- Crawler search defaults to full-text-only results where a downloadable open-access PDF can be resolved; clients can set `full_text_only` to `false` when they also want abstract or landing-page candidates.
+- Sci-Hub or access-bypass sources must not be integrated; paywalled or restricted sources should be marked as unavailable/review-worthy instead of bypassed.
 
 #### 2.5 AI Preliminary Risk Classification
 
 Responsibilities:
 
-- Combine hallucination, citation, claim, crawler, and rubric signals.
+- Combine hallucination, citation, claim, verification, and rubric signals.
 - Produce risk score, confidence score, and explanation.
 
 Risk classes:
@@ -261,7 +254,7 @@ Rules:
 - Low risk with low confidence: send to HITL review queue.
 - Medium risk: send to HITL review queue.
 - High risk: send to HITL review queue and mark as priority.
-- Conflicting crawler or model results: send to HITL review queue.
+- Conflicting verification or model results: send to HITL review queue.
 
 Deliverables:
 
@@ -304,7 +297,7 @@ The storage layer keeps the system traceable and auditable.
 Data stores:
 
 - Thesis Repository: uploaded thesis drafts and versions.
-- Reference Database: crawled and verified references, metadata, and indexing information.
+- Reference Database: verified references, metadata, and indexing information.
 - Evaluation Records: rubric scores, AI results, and risk scores.
 - Expert Decision Log: supervisor decisions, comments, and overrides.
 - Audit Trail: full traceability of all verification steps.
@@ -403,7 +396,7 @@ Deliverables:
 - Parsed citation records.
 - Text segmentation output.
 
-### Phase 3: Reference Crawler and Verification
+### Phase 3: Reference Verification
 
 Goals:
 
@@ -419,7 +412,7 @@ Tasks:
 
 Deliverables:
 
-- Reference crawler module.
+- Reference verification module.
 - Verification result model.
 - Reference database.
 
@@ -522,7 +515,7 @@ MVP features:
 
 Deferred features:
 
-- Multi-source crawler beyond Crossref.
+- Multi-source verification beyond Crossref.
 - Full claim-evidence analysis.
 - Advanced inattention pattern detection.
 - Model retraining loop.
@@ -563,11 +556,10 @@ Suggested endpoints:
 | GET | `/api/submissions/{id}` | View submission details. |
 | POST | `/api/submissions/{id}/analyze` | Start AI analysis. |
 | GET | `/api/submissions/{id}/analysis` | Retrieve analysis results. |
-| POST | `/api/submissions/{id}/crawl-references` | Run the AI Reference Crawler for extracted references. |
-| POST | `/api/crawler/jobs` | Run a cron-friendly crawler job over supplied references. |
-| GET | `/api/crawler/items` | List crawled papers/research papers for HITL review. |
-| GET | `/api/crawler/jobs/{job_id}` | Retrieve stored crawler results for HITL review. |
-| GET | `/api/crawler/artifacts/{artifact_id}/markdown` | Retrieve converted crawler artifact Markdown. |
+| POST | `/api/submissions/{id}/verify-references` | Verify extracted references with Crossref / DOI metadata. |
+| POST | `/api/v1/crawl/search` | Search supported academic metadata and OA sources, preferring full-text PDF results by default. |
+| GET | `/api/v1/crawl/doi` | Resolve a DOI through Crossref, OpenAlex, and Unpaywall for crawler-assisted metadata/OA lookup. |
+| POST | `/api/v1/crawl/download` | Download a confirmed or discoverable open-access PDF and index its metadata in the project database. |
 | GET | `/api/review-queue` | List flagged submissions for supervisors. |
 | GET | `/api/review-queue/{id}` | View review item details. |
 | POST | `/api/review-queue/{id}/decision` | Submit expert decision. |

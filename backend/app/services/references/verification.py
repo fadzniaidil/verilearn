@@ -1,4 +1,5 @@
 import json
+from dataclasses import dataclass
 from uuid import uuid4
 
 from psycopg import Connection
@@ -8,9 +9,21 @@ from app.services.references.crossref import (
     CrossrefClient,
     CrossrefLookup,
     CrossrefWork,
+    author_overlap,
     normalize_doi,
+    title_similarity,
 )
-from app.services.references.crawler import AIReferenceCrawler, ReferenceCrawlResult
+
+
+@dataclass(frozen=True)
+class ReferenceVerificationResult:
+    source: str
+    lookup: CrossrefLookup
+    status: str
+    confidence: float
+    explanation: str
+    uncertainty_flags: list[str]
+    evidence_json: dict
 
 
 def _new_id() -> str:
@@ -51,12 +64,11 @@ def verify_references_for_submission(connection: Connection, submission_id: str)
     ).fetchall()
 
     client = CrossrefClient()
-    crawler = AIReferenceCrawler()
     verification_ids: list[str] = []
     for reference in reference_rows:
         lookup = _lookup_reference(connection, client, reference)
-        crawl_result = crawler.crawl(reference, lookup)
-        verification_ids.append(_record_verification(connection, reference, crawl_result))
+        result = _assess_crossref_match(reference, lookup)
+        verification_ids.append(_record_verification(connection, reference, result))
 
     return ReferenceVerificationBatch(
         submission_id=submission_id,
@@ -87,10 +99,10 @@ def _lookup_reference(connection: Connection, client: CrossrefClient, reference:
 def _record_verification(
     connection: Connection,
     reference: dict,
-    crawl_result: ReferenceCrawlResult,
+    result: ReferenceVerificationResult,
 ) -> str:
     verification_id = _new_id()
-    lookup = crawl_result.lookup
+    lookup = result.lookup
     work = lookup.work
     cache_id = _cache_id_for_lookup(connection, lookup.lookup_key)
 
@@ -122,18 +134,18 @@ def _record_verification(
                 reference["id"],
                 reference["parsed_document_id"],
                 reference["thesis_version_id"],
-                crawl_result.source,
+                result.source,
                 cache_id,
-                crawl_result.status,
+                result.status,
                 work.doi if work else None,
                 work.title if work else None,
                 work.authors_text if work else None,
                 work.publication_year if work else None,
                 work.venue if work else None,
-                crawl_result.confidence,
-                crawl_result.explanation,
-                json.dumps(crawl_result.uncertainty_flags),
-                json.dumps(crawl_result.evidence_json),
+                result.confidence,
+                result.explanation,
+                json.dumps(result.uncertainty_flags),
+                json.dumps(result.evidence_json),
             ),
         )
         connection.execute(
@@ -149,11 +161,10 @@ def _record_verification(
                 json.dumps(
                     {
                         "reference_id": reference["id"],
-                        "crawler_module": "ai_reference_crawler",
-                        "status": crawl_result.status,
-                        "confidence": crawl_result.confidence,
-                        "indexed_sources": crawl_result.indexed_sources,
-                        "uncertainty_flags": crawl_result.uncertainty_flags,
+                        "source": result.source,
+                        "status": result.status,
+                        "confidence": result.confidence,
+                        "uncertainty_flags": result.uncertainty_flags,
                     }
                 ),
             ),
@@ -255,3 +266,132 @@ def _work_from_cached_payload(payload: dict, lookup_type: str) -> CrossrefWork |
     from app.services.references.crossref import _extract_work
 
     return _extract_work(payload, lookup_type)
+
+
+def _assess_crossref_match(reference: dict, lookup: CrossrefLookup) -> ReferenceVerificationResult:
+    flags: list[str] = []
+    match_features = _empty_match_features(reference, lookup.work)
+
+    if lookup.error_message:
+        return ReferenceVerificationResult(
+            source="crossref",
+            lookup=lookup,
+            status="lookup_failed",
+            confidence=0.0,
+            explanation=lookup.error_message,
+            uncertainty_flags=["crossref_lookup_failed"],
+            evidence_json=_verification_evidence(lookup, match_features),
+        )
+    if lookup.work is None:
+        return ReferenceVerificationResult(
+            source="crossref",
+            lookup=lookup,
+            status="not_found",
+            confidence=0.0,
+            explanation="No Crossref work matched this reference.",
+            uncertainty_flags=["crossref_not_found"],
+            evidence_json=_verification_evidence(lookup, match_features),
+        )
+
+    work = lookup.work
+    doi_matches = bool(
+        reference["doi"]
+        and work.doi
+        and normalize_doi(reference["doi"]) == normalize_doi(work.doi)
+    )
+    title_score = title_similarity(reference["title"], work.title)
+    author_score = author_overlap(reference["authors_text"], work.authors_text)
+    year_matches = bool(
+        reference["publication_year"]
+        and work.publication_year == reference["publication_year"]
+    )
+    year_conflicts = bool(
+        reference["publication_year"]
+        and work.publication_year
+        and work.publication_year != reference["publication_year"]
+    )
+
+    confidence = 0.1
+    if doi_matches:
+        confidence += 0.62
+    confidence += title_score * 0.22
+    confidence += author_score * 0.08
+    if year_matches:
+        confidence += 0.08
+    if year_conflicts:
+        confidence -= 0.2
+        flags.append("publication_year_conflict")
+    if reference["doi"] and not doi_matches:
+        flags.append("doi_conflict")
+
+    confidence = round(max(0.0, min(confidence, 0.99)), 3)
+    match_features = {
+        "doi_match": doi_matches,
+        "title_similarity": round(title_score, 3),
+        "author_overlap": round(author_score, 3),
+        "publication_year_match": year_matches,
+        "publication_year_conflict": year_conflicts,
+        "lookup_type": lookup.lookup_type,
+    }
+
+    if "doi_conflict" in flags or "publication_year_conflict" in flags:
+        status = "conflict"
+        explanation = "Crossref metadata conflicts with extracted reference metadata."
+    elif confidence >= 0.82:
+        status = "verified"
+        explanation = "Crossref metadata strongly matches the extracted reference."
+    elif confidence >= 0.45:
+        status = "uncertain"
+        flags.append("low_match_confidence")
+        explanation = "Crossref returned a possible match, but confidence is not high enough for automatic approval."
+    else:
+        status = "uncertain"
+        flags.append("weak_crossref_match")
+        explanation = "Crossref returned metadata, but the extracted reference only weakly matches it."
+
+    return ReferenceVerificationResult(
+        source="crossref",
+        lookup=lookup,
+        status=status,
+        confidence=confidence,
+        explanation=explanation,
+        uncertainty_flags=flags,
+        evidence_json=_verification_evidence(lookup, match_features),
+    )
+
+
+def _verification_evidence(lookup: CrossrefLookup, match_features: dict) -> dict:
+    return {
+        "module": "reference_verification",
+        "source": "crossref",
+        "lookup_key": lookup.lookup_key,
+        "lookup_type": lookup.lookup_type,
+        "request_url": lookup.request_url,
+        "status_code": lookup.status_code,
+        "match_features": match_features,
+        "matched_metadata": _work_metadata(lookup.work),
+        "error_message": lookup.error_message,
+    }
+
+
+def _work_metadata(work: CrossrefWork | None) -> dict:
+    if work is None:
+        return {}
+    return {
+        "doi": work.doi,
+        "title": work.title,
+        "authors_text": work.authors_text,
+        "publication_year": work.publication_year,
+        "venue": work.venue,
+    }
+
+
+def _empty_match_features(reference: dict, work: CrossrefWork | None) -> dict:
+    return {
+        "doi_match": False,
+        "title_similarity": 0.0,
+        "author_overlap": 0.0,
+        "publication_year_match": False,
+        "publication_year_conflict": bool(reference.get("publication_year") and work and work.publication_year),
+        "lookup_type": None,
+    }
