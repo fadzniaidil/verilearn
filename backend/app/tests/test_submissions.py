@@ -27,10 +27,6 @@ def client(tmp_path) -> Iterator[TestClient]:
                 """
                 TRUNCATE
                   audit_events,
-                  crawler_artifacts,
-                  crawler_source_results,
-                  crawler_items,
-                  crawler_jobs,
                   student_supervisor_assignments,
                   student_feedback,
                   expert_decisions,
@@ -472,17 +468,16 @@ def test_verify_references_matches_crossref_metadata(client: TestClient, monkeyp
     assert verification_batch["verifications"][0]["matched_doi"] == "10.1234/example.2021.55"
     assert verification_batch["verifications"][0]["confidence"] >= 0.82
     evidence = verification_batch["verifications"][0]["evidence_json"]
-    assert evidence["module"] == "ai_reference_crawler"
-    assert evidence["indexed_sources"] == ["crossref"]
+    assert evidence["module"] == "reference_verification"
+    assert evidence["source"] == "crossref"
     assert evidence["match_features"]["doi_match"] is True
-    assert "scopus" in [source["source"] for source in evidence["disabled_sources"]]
     assert verification_batch["verifications"][1]["status"] in {"verified", "uncertain"}
 
     analysis_response = client.get(f"/api/submissions/{submission_id}/analysis")
     assert analysis_response.status_code == 200
     latest = analysis_response.json()["analyses"][0]
     assert latest["references"][0]["latest_verification"]["status"] == "verified"
-    assert latest["references"][0]["latest_verification"]["evidence_json"]["searched_sources"] == ["crossref"]
+    assert latest["references"][0]["latest_verification"]["evidence_json"]["source"] == "crossref"
 
 
 def test_reference_verification_uses_crossref_cache(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -497,88 +492,6 @@ def test_reference_verification_uses_crossref_cache(client: TestClient, monkeypa
     assert fake_client.doi_calls == 1
     assert fake_client.bibliographic_calls == 1
     assert len(second_response.json()["verifications"]) == 2
-
-
-def test_crawl_references_endpoint_returns_crawler_evidence(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    _install_fake_crossref(monkeypatch)
-    submission_id = _create_analyzed_submission(client, student_email="aina-crawler@example.com")
-
-    response = client.post(f"/api/submissions/{submission_id}/crawl-references")
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["submission_id"] == submission_id
-    assert len(payload["verifications"]) == 2
-    evidence = payload["verifications"][0]["evidence_json"]
-    assert evidence["module"] == "ai_reference_crawler"
-    assert evidence["searched_sources"] == ["crossref"]
-    assert "crossref" in evidence["target_sources"]
-    assert "google_scholar" in [source["source"] for source in evidence["disabled_sources"]]
-
-
-def test_crawler_job_route_stores_reviewable_source_results(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    _install_fake_job_crossref(monkeypatch)
-
-    response = client.post(
-        "/api/crawler/jobs",
-        json={
-            "trigger_source": "cron",
-            "download_pdfs": False,
-            "sources": [
-                "crossref",
-                "doi",
-                "scopus",
-                "ieee_xplore",
-                "acm_digital_library",
-                "google_scholar",
-            ],
-            "references": [
-                {
-                    "raw_text": "Smith, J. (2021). Detecting hallucinated academic references. Journal of Academic Integrity. https://doi.org/10.1234/example.2021.55",
-                    "title": "Detecting hallucinated academic references",
-                    "authors_text": "Smith, J.",
-                    "doi": "10.1234/example.2021.55",
-                    "publication_year": 2021,
-                    "venue": "Journal of Academic Integrity",
-                }
-            ],
-        },
-    )
-
-    assert response.status_code == 201
-    job = response.json()
-    assert job["trigger_source"] == "cron"
-    assert job["status"] == "review_required"
-    assert len(job["items"]) == 1
-    item = job["items"][0]
-    assert item["review_status"] == "pending_human_review"
-    assert item["existence_status"] == "exists"
-    assert "crossref" in item["indexed_sources_json"]
-    assert item["similarity_json"]["doi_match"] is True
-    source_statuses = {
-        result["source"]: result["status"] for result in item["source_results"]
-    }
-    assert source_statuses["crossref"] == "found"
-    assert source_statuses["doi"] == "found"
-    assert source_statuses["scopus"] == "not_configured"
-    assert source_statuses["ieee_xplore"] == "not_configured"
-    assert source_statuses["acm_digital_library"] == "not_configured"
-    assert source_statuses["google_scholar"] == "not_configured"
-
-    detail_response = client.get(f"/api/crawler/jobs/{job['id']}")
-    assert detail_response.status_code == 200
-    assert detail_response.json()["id"] == job["id"]
-
-    list_response = client.get(
-        "/api/crawler/items",
-        params={"review_status": "pending_human_review", "limit": 10},
-    )
-    assert list_response.status_code == 200
-    items = list_response.json()["items"]
-    assert len(items) == 1
-    assert items[0]["id"] == item["id"]
-    assert items[0]["title"] == "Detecting hallucinated academic references"
-    assert items[0]["source_results"][0]["source"] == "crossref"
 
 
 def test_score_low_risk_verified_references_auto_approves(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -895,38 +808,31 @@ def _install_fake_crossref(monkeypatch: pytest.MonkeyPatch) -> "_FakeCrossrefCli
     )
     return fake_client
 
-
-def _install_fake_job_crossref(monkeypatch: pytest.MonkeyPatch) -> "_FakeCrossrefClient":
-    fake_client = _FakeCrossrefClient()
-    monkeypatch.setattr(
-        "app.services.references.job_crawler.CrossrefClient",
-        lambda: fake_client,
-    )
-    return fake_client
-
-
 class _FakeCrossrefClient:
     def __init__(self) -> None:
         self.doi_calls = 0
         self.bibliographic_calls = 0
+        self.search_calls = 0
+        self.list_calls = 0
+        self.last_search_offset = 0
 
     def lookup_by_doi(self, doi: str) -> CrossrefLookup:
         self.doi_calls += 1
         if "10.5678/review.2022.1" in doi:
+            raw = {
+                "DOI": "10.5678/review.2022.1",
+                "title": ["Human review in student writing verification"],
+                "author": [{"family": "Rahman", "given": "A."}],
+                "container-title": ["FYP Review Studies"],
+                "published": {"date-parts": [[2022]]},
+                "type": "journal-article",
+            }
             return CrossrefLookup(
                 lookup_key="doi:10.5678/review.2022.1",
                 lookup_type="doi",
                 request_url=f"https://api.crossref.org/works/{doi}",
                 status_code=200,
-                response_json={
-                    "message": {
-                        "DOI": "10.5678/review.2022.1",
-                        "title": ["Human review in student writing verification"],
-                        "author": [{"family": "Rahman", "given": "A."}],
-                        "container-title": ["FYP Review Studies"],
-                        "published": {"date-parts": [[2022]]},
-                    }
-                },
+                response_json={"message": raw},
                 error_message=None,
                 work=CrossrefWork(
                     doi="10.5678/review.2022.1",
@@ -934,23 +840,29 @@ class _FakeCrossrefClient:
                     authors_text="Rahman, A.",
                     publication_year=2022,
                     venue="FYP Review Studies",
-                    raw={},
+                    raw=raw,
                 ),
             )
+        raw = {
+            "DOI": "10.1234/example.2021.55",
+            "title": ["Detecting hallucinated academic references"],
+            "author": [{"family": "Smith", "given": "J."}],
+            "container-title": ["Journal of Academic Integrity"],
+            "published": {"date-parts": [[2021]]},
+            "type": "journal-article",
+            "link": [
+                {
+                    "URL": "https://example.com/open-paper.pdf",
+                    "content-type": "application/pdf",
+                }
+            ],
+        }
         return CrossrefLookup(
             lookup_key="doi:10.1234/example.2021.55",
             lookup_type="doi",
             request_url=f"https://api.crossref.org/works/{doi}",
             status_code=200,
-            response_json={
-                "message": {
-                    "DOI": "10.1234/example.2021.55",
-                    "title": ["Detecting hallucinated academic references"],
-                    "author": [{"family": "Smith", "given": "J."}],
-                    "container-title": ["Journal of Academic Integrity"],
-                    "published": {"date-parts": [[2021]]},
-                }
-            },
+            response_json={"message": raw},
             error_message=None,
             work=CrossrefWork(
                 doi="10.1234/example.2021.55",
@@ -958,7 +870,7 @@ class _FakeCrossrefClient:
                 authors_text="Smith, J.",
                 publication_year=2021,
                 venue="Journal of Academic Integrity",
-                raw={},
+                raw=raw,
             ),
         )
 
@@ -992,6 +904,100 @@ class _FakeCrossrefClient:
                 venue="FYP Review Studies",
                 raw={},
             ),
+        )
+
+    def search_works(self, query: str, *, limit: int = 5, offset: int = 0) -> CrossrefLookup:
+        self.search_calls += 1
+        compact = " ".join(query.split())
+        if "thesis" in compact.lower():
+            items = [
+                {
+                    "DOI": "10.9999/hitl-svf.thesis.2026",
+                    "title": ["Human-in-the-loop student verification thesis"],
+                    "author": [{"family": "Aina", "given": "Student"}],
+                    "container-title": ["Institutional Repository"],
+                    "published": {"date-parts": [[2026]]},
+                    "type": "dissertation",
+                }
+            ]
+        elif "pagination" in compact.lower():
+            items = [
+                {
+                    "DOI": f"10.1234/pagination.{offset + index}",
+                    "title": [f"Pagination test paper {offset + index}"],
+                    "author": [{"family": "Smith", "given": "J."}],
+                    "container-title": ["Journal of Academic Integrity"],
+                    "published": {"date-parts": [[2021]]},
+                    "type": "journal-article",
+                }
+                for index in range(limit)
+            ]
+        else:
+            items = [
+                {
+                    "DOI": "10.1234/example.2021.55",
+                    "title": ["Detecting hallucinated academic references"],
+                    "author": [{"family": "Smith", "given": "J."}],
+                    "container-title": ["Journal of Academic Integrity"],
+                    "published": {"date-parts": [[2021]]},
+                    "type": "journal-article",
+                    "link": [
+                        {
+                            "URL": "https://example.com/open-paper.pdf",
+                            "content-type": "application/pdf",
+                        }
+                    ],
+                }
+            ]
+        self.last_search_offset = offset
+        return CrossrefLookup(
+            lookup_key=f"search:{compact.lower()}:{limit}:{offset}",
+            lookup_type="search",
+            request_url="https://api.crossref.org/works?query=detecting",
+            status_code=200,
+            response_json={"message": {"items": items}},
+            error_message=None,
+            work=None,
+        )
+
+    def list_works(self, *, limit: int = 10, work_type: str | None = None, offset: int = 0) -> CrossrefLookup:
+        self.list_calls += 1
+        if work_type == "dissertation":
+            items = [
+                {
+                    "DOI": "10.9999/hitl-svf.thesis.2026",
+                    "title": ["Human-in-the-loop student verification thesis"],
+                    "author": [{"family": "Aina", "given": "Student"}],
+                    "container-title": ["Institutional Repository"],
+                    "published": {"date-parts": [[2026]]},
+                    "type": "dissertation",
+                }
+            ]
+        else:
+            items = [
+                {
+                    "DOI": "10.1234/example.2021.55",
+                    "title": ["Detecting hallucinated academic references"],
+                    "author": [{"family": "Smith", "given": "J."}],
+                    "container-title": ["Journal of Academic Integrity"],
+                    "published": {"date-parts": [[2021]]},
+                    "type": "journal-article",
+                    "link": [
+                        {
+                            "URL": "https://example.com/open-paper.pdf",
+                            "content-type": "application/pdf",
+                        }
+                    ],
+                }
+            ]
+        return CrossrefLookup(
+            lookup_key=f"list:{work_type or 'any'}:{limit}:{offset}",
+            lookup_type="list",
+            request_url="https://api.crossref.org/works?rows=10",
+            status_code=200,
+            response_json={"message": {"items": items}},
+            error_message=None,
+            work=None,
         )
 
 

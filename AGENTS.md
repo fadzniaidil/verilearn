@@ -33,7 +33,7 @@ Local note: if Node.js 26 is not installed, keep project configuration targeting
 Keep implementation aligned with the seven planned layers:
 
 1. Input Layer: student thesis upload, metadata, version tracking.
-2. AI Detection and Analysis Layer: citation extraction, claim analysis, hallucination detection, reference crawling.
+2. AI Detection and Analysis Layer: citation extraction, claim analysis, hallucination detection, reference verification.
 3. Rubric Scoring Engine: existence, credibility, relevance, and accuracy scoring.
 4. Decision Routing: auto-approval only for low-risk and high-confidence results; otherwise HITL review.
 5. HITL Layer: supervisor validation, approve/reject/revision decisions, comments, overrides.
@@ -51,7 +51,7 @@ Build the MVP in this order:
 5. Supervisor review queue and expert decision workflow.
 6. Student feedback for flagged references.
 
-Defer advanced analytics, multi-source academic crawling, full claim-evidence analysis, model retraining, and advanced inattention pattern detection until the MVP is stable.
+Defer advanced analytics, multi-source academic verification, full claim-evidence analysis, model retraining, and advanced inattention pattern detection until the MVP is stable.
 
 ## Core Domain Rules
 
@@ -108,7 +108,7 @@ Routing rules:
 - Low risk and low confidence: route to supervisor review.
 - Medium risk: route to supervisor review.
 - High risk: route to supervisor review and prioritize.
-- Any conflict between crawler, model, or rubric signals: route to supervisor review.
+- Any conflict between verification, model, or rubric signals: route to supervisor review.
 
 ## API Direction
 
@@ -131,9 +131,9 @@ Initial API routes should map to the project plan:
 - Keep backend logic modular around the project layers.
 - Build the backend with FastAPI and Python 3.12.
 - Use raw SQL for persistence with parameterized queries and focused data-access modules.
-- Keep parsing, crawling, scoring, and routing as separate services/modules.
+- Keep parsing, reference verification, scoring, and routing as separate services/modules.
 - Make external academic database connectors configurable.
-- Start with Crossref / DOI verification before adding Scopus, IEEE Xplore, ACM Digital Library, or Google Scholar.
+- Start with Crossref / DOI verification before adding other academic verification sources.
 - Add tests around scoring, routing, parsing edge cases, and expert decision persistence.
 - Preserve academic fairness: avoid irreversible AI-only decisions for flagged cases.
 - Protect student data: avoid sending full thesis content to third-party services unless explicitly designed and documented.

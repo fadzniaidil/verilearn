@@ -10,7 +10,7 @@ The backend uses FastAPI with raw SQL. Do not use SQLAlchemy or another ORM unle
 
 - Preserve every thesis upload as a versioned record.
 - Keep analysis outputs traceable to one thesis version.
-- Store citation, reference, crawler, rubric, routing, feedback, and expert decision data.
+- Store citation, reference, reference verification, rubric, routing, feedback, and expert decision data.
 - Keep enough evidence for supervisors to verify AI results.
 - Maintain a complete audit trail.
 - Support raw SQL queries that are explicit, parameterized, readable, and testable.
@@ -27,7 +27,7 @@ Reasons:
 
 - Strong relational model for traceable academic records.
 - Good indexing support.
-- JSON support for crawler payloads and analysis metadata.
+- JSON support for reference verification payloads and analysis metadata.
 - Compatible with Supabase or Neon if those are selected later.
 
 Raw SQL rule:
@@ -203,7 +203,7 @@ Stores verification results for each reference.
 | --- | --- | --- |
 | id | UUID / TEXT PK | Verification identifier. |
 | reference_id | FK references.id | Reference being checked. |
-| source_name | TEXT | `crossref`, `doi`, `scopus`, etc. |
+| source_name | TEXT | `crossref`, `doi`, etc. |
 | status | TEXT | `verified`, `missing`, `uncertain`, `conflicting`, `failed`. |
 | match_confidence | REAL | 0.0 to 1.0. |
 | matched_title | TEXT NULL | Matched external title. |
@@ -635,6 +635,6 @@ sql = "SELECT * FROM submissions WHERE student_id = '" + student_id + "'"
 - Supabase, Neon, or plain managed Postgres for production.
 - Whether authentication and row-level security are included in MVP.
 - File storage location.
-- Retention period for thesis files and crawler cache.
+- Retention period for thesis files and reference verification cache.
 - Exact confidence threshold for routing to human review.
 

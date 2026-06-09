@@ -68,19 +68,17 @@ export type ReferenceVerificationDetail = {
   confidence: number
   match_explanation: string
   uncertainty_flags: string[]
-  evidence_json: ReferenceCrawlerEvidence
+  evidence_json: ReferenceVerificationEvidence
   created_at: string
 }
 
-export type ReferenceCrawlerEvidence = {
+export type ReferenceVerificationEvidence = {
   module?: string
-  target_sources?: string[]
-  searched_sources?: string[]
-  disabled_sources?: Array<{
-    source: string
-    reason: string
-  }>
-  indexed_sources?: string[]
+  source?: string
+  lookup_key?: string
+  lookup_type?: string
+  request_url?: string | null
+  status_code?: number | null
   match_features?: {
     doi_match?: boolean
     title_similarity?: number
@@ -89,18 +87,8 @@ export type ReferenceCrawlerEvidence = {
     publication_year_conflict?: boolean
     lookup_type?: string | null
   }
-  source_results?: Array<{
-    source: string
-    enabled: boolean
-    lookup_key: string | null
-    request_url: string | null
-    status_code: number | null
-    existence_status: string
-    indexed: boolean
-    error_message: string | null
-    matched_metadata: Record<string, string | number | null>
-    notes: string[]
-  }>
+  matched_metadata?: Record<string, string | number | null>
+  error_message?: string | null
 }
 
 export type ReferenceVerificationBatch = {
