@@ -6,6 +6,8 @@ This development plan turns the project plan into an implementation guide. It de
 
 Primary source: `docs/project-plan.md`.
 
+Architecture reference: `docs/WhatsApp Image 2026-05-02 at 9.08.35 PM (1).jpeg`. The diagram names module 2.4 the **AI Reference Crawler Module (Automated Reference Verification)** and layer 3 the **Rubric Scoring Engine (AI Pre-Scoring)**. Development work should keep those names and the diagram's flow separation: primary data flow, external API call, auto-approval, risk escalation, revision, and feedback/learning loop.
+
 ## Development Goals
 
 - Build a usable MVP for reference hallucination detection and supervisor review.
@@ -230,11 +232,11 @@ Quality checks:
 - Parser handles a sample thesis document.
 - Parser records uncertainty instead of failing silently.
 
-### Milestone 4: Crossref / DOI Reference Verification
+### Milestone 4: AI Reference Crawler and Crossref / DOI Verification
 
 Goal:
 
-- Verify references through Crossref / DOI lookup.
+- Verify references through the AI reference crawler, with Crossref / DOI as the primary source.
 
 Implementation status:
 
@@ -244,10 +246,23 @@ Implementation status:
 - Each verification stores evidence JSON with lookup details and DOI/title/author/year match features.
 - Missing, failed, uncertain, and conflicting matches are explicitly marked for human review.
 
+Crawler source status:
+
+| Source | Status | Configuration |
+| --- | --- | --- |
+| Crossref / DOI | Implemented, primary | No key required. |
+| arXiv, OpenAlex, Unpaywall | Implemented, supporting | Open-access discovery and full-text resolution. |
+| Scopus API | Implemented, optional | `SCOPUS_API_KEY`; source is skipped when unset. |
+| IEEE Xplore | Implemented, optional | `IEEE_XPLORE_API_KEY`; source is skipped when unset. |
+| Google Scholar | Implemented via SerpAPI, optional | `SERPAPI_API_KEY`. No official API — use the licensed search API, never direct scraping. |
+| ACM Digital Library | Planned | No open public API. Add as a connector only if institutional access is confirmed. |
+
 Backend tasks:
 
 - Add reference verification service.
-- Query Crossref / DOI.
+- Query Crossref / DOI as the primary verifier.
+- Keep every additional source behind a configurable connector that degrades gracefully when its key is unset.
+- Record the originating `source_db` on every crawled record.
 - Match metadata by DOI, title, author, venue, and year.
 - Store verification state and confidence.
 - Cache external lookup results.
@@ -440,7 +455,8 @@ Quality checks:
 
 - `submission_service`: creates submissions and thesis versions.
 - `document_parser_service`: extracts text, citations, bibliography entries, and sections.
-- `reference_verification_service`: validates references through Crossref / DOI.
+- `reference_crawler_service`: crawls academic databases and APIs for metadata, multi-source search, and open-access resolution.
+- `reference_verification_service`: validates references through Crossref / DOI using crawler results.
 - `rubric_scoring_service`: scores existence, credibility, relevance, and accuracy.
 - `risk_routing_service`: classifies risk and routes cases.
 - `review_service`: manages queue items and expert decisions.
@@ -561,15 +577,17 @@ Critical flow:
 
 ### Mid-Term Improvements
 
-- Add more academic data sources.
+- Add more academic data sources to the crawler, in the diagram's order of intent: Scopus, IEEE Xplore, ACM Digital Library, Google Scholar.
+- Add cross-source agreement scoring so conflicting sources escalate instead of silently picking a winner.
 - Add claim-evidence alignment.
-- Add inattention pattern detection across versions.
+- Add inattention pattern detection across versions, kept distinct from hallucination detection.
 - Add supervisor analytics.
 - Add configurable routing thresholds.
 - Add authentication and role-based access control.
 
 ### Long-Term Improvements
 
+- Close the diagram's feedback/learning loop: route expert outcomes back into crawler source priority and rubric scoring weights.
 - Use expert decisions to tune scoring.
 - Track false positives and false negatives.
 - Improve reference matching with richer similarity features.

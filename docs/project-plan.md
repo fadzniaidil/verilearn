@@ -2,7 +2,18 @@
 
 ## Project Overview
 
+Full framework title: **HITL-SVF: AI Hallucination vs Student Inattention Detection Framework with AI Reference Crawler and Human-in-the-Loop Verification**.
+
+Framework purpose: ensure academic integrity by detecting AI hallucinations and student inattention in thesis writing through a hybrid AI-human approach with automated reference verification.
+
 HITL-SVF is an AI hallucination and student inattention detection framework for reviewing FYP thesis drafts or AI-assisted academic writing. The system combines automated citation and claim verification with human-in-the-loop supervisor review. Its goal is to protect academic integrity by detecting fake citations, weak evidence, unsupported claims, semantic inconsistencies, and behavioral patterns that suggest careless or inattentive writing.
+
+The framework must separate two different failure modes rather than treating every problem as one:
+
+- AI hallucination: fabricated or non-existent sources, invented metadata, and unsupported factual claims.
+- Student inattention: careless citation behavior, repeated formatting or metadata mistakes, and issues left unrevised across versions.
+
+Reference architecture diagram: `docs/WhatsApp Image 2026-05-02 at 9.08.35 PM (1).jpeg`.
 
 The framework is organized into seven layers:
 
@@ -13,6 +24,26 @@ The framework is organized into seven layers:
 5. Human-in-the-Loop Review Layer
 6. Data Management and Storage Layer
 7. Feedback and Learning Layer
+
+## Data Flow Key
+
+The architecture diagram defines these flows. Implementation should keep them distinguishable in code, status values, and audit events.
+
+| Flow | Direction | Meaning |
+| --- | --- | --- |
+| Primary data flow | Input to analysis to scoring to routing to storage | Normal submission processing path. |
+| External data / API call | Reference crawler to academic databases and APIs | Outbound metadata lookup and open-access resolution. |
+| Auto-approval flow | Decision routing to storage | Low risk with high confidence, stored with a logged decision. |
+| Risk / escalation flow | Decision routing to HITL layer | Medium risk, high risk, low confidence, or conflicting signals. |
+| Revision flow | HITL layer to student feedback | Reject or revision-required outcomes returned to the student. |
+| Feedback / learning loop | Layer 7 back into the crawler and rubric scoring engine | Expert decisions and observed patterns tune future crawling and scoring. |
+
+Component classes in the diagram:
+
+- AI / automated components: layers 2, 3, and the routing logic in layer 4.
+- Human-in-the-loop components: layer 5 expert validation and expert decision.
+- Data / storage components: layer 6.
+- Decision / routing components: layer 4.
 
 ## Technology Stack
 
@@ -43,6 +74,8 @@ Development notes:
 ## Objectives
 
 - Detect hallucinated or invalid academic references in student thesis drafts.
+- Distinguish AI hallucination from student inattention so feedback and routing address the right cause.
+- Crawl and cross-check references across multiple academic databases and APIs rather than a single source.
 - Analyze claim-evidence alignment, argument consistency, citation quality, and factual reliability.
 - Automatically verify references using trusted academic sources and APIs.
 - Assign risk scores that help prioritize expert review.
@@ -170,23 +203,41 @@ Output:
 - Citation-to-text mappings.
 - Preprocessed thesis sections.
 
-#### 2.4 Reference Verification Module
+#### 2.4 AI Reference Crawler Module (Automated Reference Verification)
 
 Responsibilities:
 
-- Verify reference metadata through configured academic APIs.
-- Match references by title, author, DOI, venue, and publication year.
-- Validate source existence and metadata consistency.
+- Metadata crawling: retrieve source metadata from configured academic databases and APIs.
+- Multi-source search: query more than one source when a single source cannot confirm a reference.
+- Similarity matching: match references by title, author, DOI, venue, and publication year.
+- Existence validation: confirm whether the cited source actually exists and is indexed.
 
 Target sources:
 
-- Crossref / DOI
+| Source | Status | Notes |
+| --- | --- | --- |
+| Crossref / DOI | Implemented, primary verifier | Default and first source for MVP verification and routing. |
+| Scopus API | Implemented, optional | Requires an institutional API key; disabled when no key is configured. |
+| IEEE Xplore | Implemented, optional | Requires an API key; disabled when no key is configured. |
+| Google Scholar | Implemented via SerpAPI, optional | No official API. Use a licensed search API only; do not scrape Google Scholar directly. |
+| ACM Digital Library | Planned | No open public API. Treat as a later connector, and mark unresolved entries as review-worthy rather than guessing. |
+| arXiv, OpenAlex, Unpaywall | Implemented, supporting | Open-access discovery, DOI enrichment, and full-text resolution. |
 
 Output:
 
 - Verified reference metadata.
 - Existence status.
 - Similarity match confidence.
+- Crawled source record with the originating database and open-access status.
+
+Crawler design rules:
+
+- The crawler supports verification and supervisor evidence gathering. It never issues an academic judgement on its own.
+- Every crawl result records which source produced it so supervisors can weigh source authority.
+- Optional sources degrade gracefully: a missing API key disables that source instead of failing the whole verification run.
+- Paywalled, restricted, or unresolvable sources are marked unavailable and review-worthy.
+- Sci-Hub or any access-bypass source must not be integrated.
+- Cache crawl results to limit API usage and preserve evidence for audit.
 
 MVP implementation note:
 
@@ -217,9 +268,9 @@ Output:
 - Confidence score.
 - Explanation for routing.
 
-### 3. Rubric Scoring Engine
+### 3. Rubric Scoring Engine (AI Pre-Scoring)
 
-The rubric scoring engine assigns a structured pre-score from 0 to 20.
+The rubric scoring engine assigns a structured pre-score from 0 to 20. It is explicitly a pre-score: it prioritizes and explains review work, and a supervisor can override it. It is never the final academic mark.
 
 Suggested rubric:
 
@@ -296,10 +347,10 @@ The storage layer keeps the system traceable and auditable.
 
 Data stores:
 
-- Thesis Repository: uploaded thesis drafts and versions.
-- Reference Database: verified references, metadata, and indexing information.
-- Evaluation Records: rubric scores, AI results, and risk scores.
-- Expert Decision Log: supervisor decisions, comments, and overrides.
+- Thesis Repository: all uploaded thesis drafts and versions.
+- Reference Database (Crawled and Verified): crawled and verified references, metadata, indexing information, source database, and open-access status.
+- Evaluation Records: rubric scores, risk scores, and AI results.
+- Expert Decision Log: expert feedback, decisions, comments, and overrides.
 - Audit Trail: full traceability of all verification steps.
 
 Deliverables:
@@ -327,11 +378,12 @@ Supervisor dashboard:
 - Risk trends.
 - Review workload.
 
-Model improvement:
+Model improvement (AI learning loop):
 
-- Learn from expert decisions.
+- Learn from expert decisions to improve future predictions.
 - Track recurring false positives and false negatives.
-- Improve future prediction quality.
+- Feed results back into two places specifically: the reference crawler (source priority, matching thresholds) and the rubric scoring engine (criterion weights, routing thresholds).
+- Improvement must adjust prioritization and scoring only. It must never widen autonomous approval for high-risk or low-confidence cases.
 
 Inattention pattern detection:
 
@@ -396,25 +448,26 @@ Deliverables:
 - Parsed citation records.
 - Text segmentation output.
 
-### Phase 3: Reference Verification
+### Phase 3: Reference Crawling and Verification
 
 Goals:
 
-- Verify citations against academic databases and APIs.
+- Verify citations against academic databases and APIs through the AI reference crawler.
 
 Tasks:
 
 - Integrate Crossref / DOI lookup first.
-- Add configurable connectors for other sources.
+- Add configurable connectors for other sources (Scopus, IEEE Xplore, Google Scholar via a licensed search API, ACM Digital Library when available).
+- Add open-access discovery and resolution (arXiv, OpenAlex, Unpaywall).
 - Implement metadata similarity matching.
-- Store verified metadata and match confidence.
-- Mark references as verified, uncertain, missing, or conflicting.
+- Store verified metadata, source database, and match confidence.
+- Mark references as verified, uncertain, missing, conflicting, or failed.
 
 Deliverables:
 
-- Reference verification module.
+- AI reference crawler module.
 - Verification result model.
-- Reference database.
+- Reference database of crawled and verified sources.
 
 ### Phase 4: Risk Scoring and Decision Routing
 

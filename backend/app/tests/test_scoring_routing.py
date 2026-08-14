@@ -1,0 +1,214 @@
+"""Unit tests for the pure rubric-scoring and risk-routing logic.
+
+These exercise the private helper functions in app.services.scoring.routing
+directly (no database, no network) so the highest-risk decision logic in the
+product -- rubric scoring and the 0-8/9-14/15-20 risk bands -- has fast,
+deterministic coverage.
+"""
+
+import pytest
+
+from app.services.scoring import routing
+
+
+# ---------------------------------------------------------------------------
+# Existence / credibility / accuracy point tables
+# ---------------------------------------------------------------------------
+
+
+def test_existence_points_cover_all_statuses() -> None:
+    assert routing._existence_points("verified") == 5.0
+    assert routing._existence_points("uncertain") == 2.5
+    assert routing._existence_points("lookup_failed") == 1.5
+    assert routing._existence_points("not_found") == 0.5
+    assert routing._existence_points("conflict") == 0.5
+    assert routing._existence_points(None) == 1.0
+
+
+def test_credibility_points_reward_doi_and_venue_matches() -> None:
+    verified_full = {"verification_status": "verified", "matched_doi": "10.1/x", "matched_venue": "Journal"}
+    verified_bare = {"verification_status": "verified", "matched_doi": None, "matched_venue": None}
+    assert routing._credibility_points(verified_full) == 5.0
+    assert routing._credibility_points(verified_bare) == 4.0
+
+    uncertain_with_venue = {"verification_status": "uncertain", "matched_venue": "Journal"}
+    uncertain_without_venue = {"verification_status": "uncertain", "matched_venue": None}
+    assert routing._credibility_points(uncertain_with_venue) == 2.5
+    assert routing._credibility_points(uncertain_without_venue) == 2.0
+
+    assert routing._credibility_points({"verification_status": "lookup_failed"}) == 1.5
+    assert routing._credibility_points({"verification_status": None}) == 1.0
+    assert routing._credibility_points({"verification_status": "not_found"}) == 0.5
+
+
+def test_accuracy_points_penalize_conflicts() -> None:
+    assert routing._accuracy_points({"verification_status": "verified", "verification_flags": []}) == 5.0
+    assert routing._accuracy_points({"verification_status": "uncertain", "verification_flags": []}) == 2.5
+    assert routing._accuracy_points({"verification_status": "lookup_failed", "verification_flags": []}) == 1.5
+    assert routing._accuracy_points({"verification_status": None, "verification_flags": []}) == 1.0
+    assert routing._accuracy_points(
+        {"verification_status": "conflict", "verification_flags": ["doi_conflict"]}
+    ) == 0.0
+    assert routing._accuracy_points(
+        {"verification_status": "conflict", "verification_flags": ["publication_year_conflict"]}
+    ) == 0.0
+    assert routing._accuracy_points({"verification_status": "not_found", "verification_flags": []}) == 0.5
+
+
+def test_round_criterion_handles_empty_and_averages() -> None:
+    assert routing._round_criterion([]) == 0
+    assert routing._round_criterion([5.0, 5.0]) == 5
+    assert routing._round_criterion([1.0, 2.0]) == round((1.0 + 2.0) / 2)
+
+
+# ---------------------------------------------------------------------------
+# Relevance scoring (citation/reference coverage proxy)
+# ---------------------------------------------------------------------------
+
+
+def test_relevance_score_zero_counts_returns_minimum() -> None:
+    flags: list[str] = []
+    assert routing._relevance_score({"citation_count": 0}, [], flags) == 1
+    assert "limited_relevance_analysis" in flags
+
+
+def test_relevance_score_scales_with_coverage() -> None:
+    references = [{}] * 10
+    high_coverage = routing._relevance_score({"citation_count": 9}, references, [])
+    mid_coverage = routing._relevance_score({"citation_count": 6}, references, [])
+    low_coverage = routing._relevance_score({"citation_count": 2}, references, [])
+    assert high_coverage == 3
+    assert mid_coverage == 2
+    assert low_coverage == 1
+
+
+# ---------------------------------------------------------------------------
+# Overall confidence
+# ---------------------------------------------------------------------------
+
+
+def test_overall_confidence_is_low_with_no_verification_confidences() -> None:
+    confidence = routing._overall_confidence({"status": "parsed"}, [], [], [])
+    assert confidence == 0.2
+
+
+def test_overall_confidence_penalizes_unparsed_documents_and_limited_relevance() -> None:
+    references = [{"verification_status": "verified"}]
+    base = routing._overall_confidence({"status": "parsed"}, references, [0.9], [])
+    penalized_parse = routing._overall_confidence({"status": "failed"}, references, [0.9], [])
+    penalized_relevance = routing._overall_confidence(
+        {"status": "parsed"}, references, [0.9], ["limited_relevance_analysis"]
+    )
+    assert penalized_parse < base
+    assert penalized_relevance < base
+    assert 0.0 <= base <= 0.99
+
+
+def test_overall_confidence_never_exceeds_bounds() -> None:
+    references = [{"verification_status": "verified"}] * 3
+    confidence = routing._overall_confidence({"status": "parsed"}, references, [1.5, 1.5, 1.5], [])
+    assert 0.0 <= confidence <= 0.99
+
+
+# ---------------------------------------------------------------------------
+# Risk classification / routing bands (0-8 high, 9-14 medium, 15-20 low)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("score", [0, 4, 8])
+def test_classify_risk_high_band_is_prioritized_for_review(score: int) -> None:
+    result = routing._classify_risk(score, confidence=0.95, uncertainty_flags=[])
+    assert result["risk_level"] == "high"
+    assert result["priority"] == "high"
+    assert result["routing_decision"] == "human_review_required"
+
+
+@pytest.mark.parametrize("score", [9, 11, 14])
+def test_classify_risk_medium_band_always_routes_to_review(score: int) -> None:
+    result = routing._classify_risk(score, confidence=0.99, uncertainty_flags=[])
+    assert result["risk_level"] == "medium"
+    assert result["priority"] == "normal"
+    assert result["routing_decision"] == "human_review_required"
+
+
+@pytest.mark.parametrize("score", [15, 18, 20])
+def test_classify_risk_low_band_with_high_confidence_auto_approves(score: int) -> None:
+    result = routing._classify_risk(score, confidence=0.9, uncertainty_flags=[])
+    assert result["risk_level"] == "low"
+    assert result["routing_decision"] == "auto_approved"
+
+
+def test_classify_risk_low_band_with_low_confidence_routes_to_review() -> None:
+    result = routing._classify_risk(18, confidence=0.5, uncertainty_flags=[])
+    assert result["risk_level"] == "low"
+    assert result["routing_decision"] == "human_review_required"
+
+
+def test_classify_risk_low_band_at_confidence_threshold_boundary() -> None:
+    just_below = routing._classify_risk(18, confidence=routing.HIGH_CONFIDENCE_THRESHOLD - 0.001, uncertainty_flags=[])
+    at_threshold = routing._classify_risk(18, confidence=routing.HIGH_CONFIDENCE_THRESHOLD, uncertainty_flags=[])
+    assert just_below["routing_decision"] == "human_review_required"
+    assert at_threshold["routing_decision"] == "auto_approved"
+
+
+def test_classify_risk_low_band_with_review_worthy_flag_forces_review() -> None:
+    result = routing._classify_risk(20, confidence=0.99, uncertainty_flags=["crossref_not_found"])
+    assert result["risk_level"] == "low"
+    assert result["routing_decision"] == "human_review_required"
+
+
+def test_classify_risk_low_band_ignores_benign_limited_relevance_flag() -> None:
+    result = routing._classify_risk(20, confidence=0.99, uncertainty_flags=["limited_relevance_analysis"])
+    assert result["risk_level"] == "low"
+    assert result["routing_decision"] == "auto_approved"
+
+
+def test_review_worthy_flags_excludes_only_the_benign_flag() -> None:
+    assert routing._review_worthy_flags(["limited_relevance_analysis"]) == set()
+    assert routing._review_worthy_flags(["limited_relevance_analysis", "doi_conflict"]) == {"doi_conflict"}
+    assert routing._review_worthy_flags([]) == set()
+
+
+def test_calculate_rubric_flags_unverified_references() -> None:
+    parsed_document = {"citation_count": 2, "uncertainty_flags": []}
+    references = [
+        {
+            "verification_status": None,
+            "verification_confidence": None,
+            "matched_doi": None,
+            "matched_venue": None,
+            "verification_flags": None,
+        }
+    ]
+    result = routing._calculate_rubric(parsed_document, references)
+    assert "unverified_references_present" in result["uncertainty_flags"]
+    assert "limited_relevance_analysis" in result["uncertainty_flags"]
+    assert result["total_score"] == (
+        result["existence_score"] + result["credibility_score"] + result["relevance_score"] + result["accuracy_score"]
+    )
+
+
+# ---------------------------------------------------------------------------
+# Error signalling
+# ---------------------------------------------------------------------------
+
+
+def test_parsed_but_empty_references_is_not_reported_as_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A parsed submission with zero references must not look like a 404.
+
+    The submission exists and has been analyzed, so the caller needs to be told to
+    check parsing output -- not that the submission is missing. Regression test for
+    the case where both conditions raised the same KeyError.
+    """
+    monkeypatch.setattr(
+        routing,
+        "_latest_parsed_document",
+        lambda connection, submission_id: {"id": "parsed-1", "thesis_version_id": "tv-1"},
+    )
+    monkeypatch.setattr(routing, "_references_with_latest_verifications", lambda connection, parsed_id: [])
+
+    with pytest.raises(routing.NoReferencesToScoreError) as excinfo:
+        routing.score_and_route_submission(None, "submission-1")
+
+    assert excinfo.value.submission_id == "submission-1"
+    assert not isinstance(excinfo.value, KeyError)
