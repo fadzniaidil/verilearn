@@ -19,11 +19,24 @@ def _new_id() -> str:
     return str(uuid4())
 
 
+class NoReferencesToScoreError(Exception):
+    """The submission was parsed, but no references were extracted from it.
+
+    Distinct from a missing submission or a missing parsed document: the submission
+    exists and has been analyzed, so the caller should be told to check parsing
+    output rather than that the submission does not exist.
+    """
+
+    def __init__(self, submission_id: str) -> None:
+        super().__init__(submission_id)
+        self.submission_id = submission_id
+
+
 def score_and_route_submission(connection: Connection, submission_id: str) -> ScoringResult:
     parsed_document = _latest_parsed_document(connection, submission_id)
     references = _references_with_latest_verifications(connection, parsed_document["id"])
-    if parsed_document is None or not references:
-        raise KeyError(submission_id)
+    if not references:
+        raise NoReferencesToScoreError(submission_id)
 
     score = _calculate_rubric(parsed_document, references)
     risk = _classify_risk(score["total_score"], score["confidence"], score["uncertainty_flags"])

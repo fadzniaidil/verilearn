@@ -244,6 +244,51 @@ Indexes:
 - `reference_lookup_cache_lookup_idx`
 - `reference_lookup_cache_expires_at_idx`
 
+### reference_crawler_papers
+
+Stores the Reference Database (Crawled and Verified) from the architecture diagram: sources discovered by the AI reference crawler across academic databases and APIs.
+
+This table is a source index, not a judgement record. It supports verification and supervisor evidence gathering; routing outcomes stay in `reference_verifications` and `risk_assessments`.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| id | TEXT PK | Crawled paper identifier. |
+| doi | TEXT NULL | DOI when resolved. |
+| title | TEXT | Source title. |
+| authors_json | JSONB | Author list. |
+| journal_conference | TEXT NULL | Venue. |
+| publication_year | INTEGER NULL | Year. |
+| pdf_url | TEXT NULL | Open-access PDF URL when resolvable. |
+| file_path | TEXT NULL | Downloaded PDF path. |
+| file_size_bytes | BIGINT NULL | Downloaded size. |
+| source_db | TEXT | Originating source: `Crossref`, `arXiv`, `OpenAlex`, `Scopus`, `IEEE Xplorer`, `Google Scholar (SerpAPI)`. |
+| quartile_index | TEXT NULL | Journal quartile when known. |
+| oa_status | TEXT NULL | Open-access status. |
+| license | TEXT NULL | Source license. |
+| landing_page_url | TEXT NULL | Publisher landing page. |
+| evidence_json | JSONB | Lookup evidence and full-text resolution details. |
+| downloaded_at | TIMESTAMPTZ NULL | PDF download time. |
+| first_seen_at | TIMESTAMPTZ | First crawl time. |
+| last_seen_at | TIMESTAMPTZ | Most recent crawl time. |
+
+Constraints:
+
+- Unique on `LOWER(doi)` where DOI is present and non-empty.
+
+Indexes:
+
+- `reference_crawler_papers_title_idx`
+- `reference_crawler_papers_source_db_idx`
+- `reference_crawler_papers_publication_year_idx`
+- `reference_crawler_papers_oa_status_idx`
+- `reference_crawler_papers_evidence_gin_idx`
+
+Rules:
+
+- Always record `source_db` so supervisors can weigh source authority and so cross-source conflicts stay visible.
+- Store only open-access or licensed content. Never store material obtained by bypassing access controls.
+- Paywalled or unresolvable sources are recorded as unavailable and review-worthy rather than dropped.
+
 ### claims
 
 Stores extracted claims for future claim-evidence analysis.
@@ -418,6 +463,62 @@ Indexes:
 - `audit_events_created_at_idx`
 - `audit_events_action_idx`
 
+## Implementation Notes (Live Schema Divergences)
+
+The table-by-table descriptions above describe the target model. The
+2026-08-14 schema audit found the following places where the implemented
+schema (migrations 001-016) uses different names or a slightly different
+shape than this document originally described. These are naming/shape
+differences only — the underlying guarantees (traceability, versioning,
+constrained vocabularies) are intact. This section is the authoritative
+mapping; prefer it over the generic table descriptions above when they
+conflict.
+
+- The bibliography table is `document_references`, not `references`
+  (`references` is a reserved word). `citations` does not carry a
+  `reference_id` column linking a citation to a specific bibliography entry;
+  citation-to-reference linkage is not yet implemented at the schema level.
+- The external lookup cache table is `crossref_lookup_cache`, not
+  `reference_lookup_cache`, and is Crossref-specific today
+  (`lookup_type IN ('doi', 'bibliographic')`). Generalize the name only when
+  a second verification source is actually implemented.
+- `reference_verifications.status` vocabulary is
+  `verified, not_found, uncertain, conflict, lookup_failed` (not
+  `missing`/`conflicting`/`failed` as an earlier draft of this plan listed).
+- `risk_assessments.routing_decision` vocabulary is
+  `auto_approved, human_review_required` (two values, not the three-way
+  `auto_approved / review_required / priority_review` split); priority is
+  tracked separately via `risk_assessments.priority` and
+  `review_queue_items.priority` (`normal`, `high`).
+- `review_queue_items.status` vocabulary is `pending, in_review, decided`
+  (not `open/in_review/completed/cancelled`), and the table links to
+  `parsed_document_id` rather than `thesis_version_id` directly.
+- `expert_decisions` uses `decision_type` (`approve`, `reject`,
+  `revision_required`) and `supervisor_id`, and links to both
+  `review_queue_item_id` and `risk_assessment_id`; there is no
+  `rubric_override_json` column.
+- `student_feedback` uses `decision_status` (`approved`, `rejected`,
+  `revision_required`), `summary`, `issues_json`, and
+  `revision_suggestions_json` rather than a single `feedback_type`/`message`
+  pair, and links to `risk_assessment_id` rather than `thesis_version_id`
+  directly.
+- `claims` and `claim_evidence_results` remain undeferred/not created, per
+  "Defer these until claim analysis starts" above — no schema exists for them
+  yet.
+- `users` additionally has `username` (unique) and `password_hash` columns
+  (migration 008) for the demo credential flow, and the `role` vocabulary was
+  extended to include `examiner` and `programme_coordinator` (migration 007).
+- `student_supervisor_assignments` (migration 009) is an additional table not
+  in the original core-table list, tracking active student/supervisor pairs.
+- `thesis_versions` additionally has `markdown_path`, `markdown_status`
+  (`pending`, `converted`, `failed`), `markdown_error`, `markdown_engine`, and
+  `markdown_warnings` (migrations 011-012) for the Docling conversion
+  pipeline.
+- `reference_verifications` additionally has `evidence_json` (migration 013).
+- `reference_crawler_papers` additionally has `oa_status`, `license`,
+  `landing_page_url`, and `evidence_json` (migration 015), matching the
+  table description already present later in this document.
+
 ## Relationship Summary
 
 - One student has many submissions.
@@ -425,6 +526,7 @@ Indexes:
 - One thesis version has one or more parsed document records.
 - One parsed document has many citations and references.
 - One reference has many verification attempts.
+- One reference verification may cite one or more crawled source records, each tagged with its originating `source_db`.
 - One thesis version has rubric scores and risk assessments.
 - One risk assessment may create one review queue item.
 - One review queue item may have one expert decision.
@@ -449,6 +551,7 @@ Build these tables first:
 12. `expert_decisions`
 13. `student_feedback`
 14. `audit_events`
+15. `reference_crawler_papers`
 
 Defer these until claim analysis starts:
 
@@ -501,6 +604,17 @@ Expert decision:
 - `approve`
 - `reject`
 - `revision_required`
+
+Crawler source database (`reference_crawler_papers.source_db`):
+
+- `Crossref`
+- `arXiv`
+- `OpenAlex`
+- `Scopus`
+- `IEEE Xplorer`
+- `Google Scholar (SerpAPI)`
+
+Add a new value only when a connector is actually implemented. ACM Digital Library is planned and has no value yet.
 
 ## Query Guidance
 
@@ -562,12 +676,63 @@ Use explicit SQL migration files.
 
 Suggested pattern:
 
+Applied migrations in `backend/app/db/migrations/`:
+
 ```text
 001_initial_schema.sql
-002_reference_lookup_cache.sql
-003_claim_analysis_tables.sql
-004_feedback_indexes.sql
+002_parsing_schema.sql
+003_reference_verification.sql
+004_scoring_routing.sql
+005_hil_review.sql
+006_student_feedback.sql
+007_role_access.sql
+008_user_credentials.sql
+009_student_supervisor_assignments.sql
+010_demo_email_domains.sql
+011_thesis_markdown_artifacts.sql
+012_markdown_parser_engine.sql
+013_reference_verification_evidence.sql
+014_reference_crawler_papers.sql
+015_reference_crawler_open_access_metadata.sql
+016_data_integrity_constraints.sql
 ```
+
+### 016_data_integrity_constraints.sql
+
+A schema audit (2026-08-14) compared the live schema against this plan and
+found the tables, foreign keys, and status CHECK constraints were already
+mostly in place, but several range/consistency guarantees and a few indexes
+were missing. This migration is additive only (no drops, no data changes) and
+added:
+
+- Missing foreign key: `submissions.current_version_id` now references
+  `thesis_versions(id)` (it previously had no FK, so it could point at a
+  non-existent version).
+- Missing indexes: `submissions_current_version_id_idx`,
+  `expert_decisions_risk_assessment_id_idx`,
+  `student_feedback_risk_assessment_id_idx`.
+- Confidence range checks (0.0-1.0): `citations.extraction_confidence`,
+  `document_references.extraction_confidence`,
+  `reference_verifications.confidence`, `risk_assessments.confidence`.
+- Rubric consistency check: `rubric_scores.total_score` must equal
+  `existence_score + credibility_score + relevance_score + accuracy_score`
+  (previously only the independent 0-5 / 0-20 range checks existed).
+- Non-negative checks: `parsed_documents.paragraph_count`,
+  `.citation_count`, `.reference_count`; `citations.paragraph_index`,
+  `.character_start`, `.character_end` (plus `character_end >= character_start`
+  when both are present); `document_references.bibliography_index`;
+  `thesis_versions.version_number` (>= 1) and `.file_size_bytes`;
+  `reference_crawler_papers.file_size_bytes`.
+- Plausible publication-year bounds (1400-2100, NULL still allowed):
+  `document_references.publication_year`,
+  `reference_verifications.matched_publication_year`,
+  `reference_crawler_papers.publication_year`.
+- HTTP status-code sanity check (100-599, NULL allowed):
+  `crossref_lookup_cache.status_code`.
+
+All constraints were verified against the live database before being added —
+zero rows violated any of them at audit time, so the migration applies
+cleanly with no backfill required.
 
 Migration rules:
 
@@ -602,6 +767,7 @@ Supervisor analytics can be derived from:
 - `review_queue_items`
 - `expert_decisions`
 - `reference_verifications`
+- `reference_crawler_papers`
 - `student_feedback`
 
 Do not create analytics tables in the MVP unless query performance requires it. Start with SQL views or service-layer aggregation.

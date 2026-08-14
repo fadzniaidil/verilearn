@@ -11,7 +11,7 @@ from app.schemas.scoring import ScoringResult
 from app.schemas.submissions import SubmissionCreate, SubmissionDetail
 from app.services.parsing import analyze_submission, get_submission_analysis
 from app.services.references import verify_references_for_submission
-from app.services.scoring import score_and_route_submission
+from app.services.scoring import NoReferencesToScoreError, score_and_route_submission
 from app.services.submissions import (
     create_submission,
     create_thesis_version,
@@ -136,8 +136,16 @@ async def post_submission_score(
 ) -> ScoringResult:
     try:
         return score_and_route_submission(connection, submission_id)
+    except NoReferencesToScoreError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This thesis version was analyzed but no references were extracted, "
+                "so it cannot be scored. Review the parsing output before scoring."
+            ),
+        ) from exc
     except KeyError as exc:
         raise HTTPException(
             status_code=404,
-            detail="Submission analysis with extracted references not found",
+            detail="Submission or analysis not found",
         ) from exc
