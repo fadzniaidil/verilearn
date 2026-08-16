@@ -87,6 +87,9 @@ services:
     environment:
       # Vite proxies /api here; inside the network the backend is `backend`.
       VITE_API_PROXY_TARGET: http://backend:8000
+      # Extra Host headers the dev server accepts, comma-separated. ngrok
+      # subdomains are already allowed by vite.config.ts.
+      VITE_ALLOWED_HOSTS: ${VITE_ALLOWED_HOSTS:-}
     ports:
       - "${FRONTEND_PORT:-5173}:5173"
     volumes:
