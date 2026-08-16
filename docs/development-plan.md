@@ -133,6 +133,21 @@ docs/
 
 ### Milestone 1: Project Setup
 
+Status: **Complete (verified 2026-08-16).**
+
+Implementation evidence:
+
+- FastAPI application factory, typed settings, `/api/health`, Pytest, and Uvicorn are in
+  `backend/app/` and `backend/pyproject.toml`.
+- React 19, TypeScript, Vite, and Tailwind CSS are configured in `frontend/`.
+- The frontend application shell and typed API layer are implemented under
+  `frontend/src/components/`, `frontend/src/api/`, and `frontend/src/hooks/`.
+- `useHealthCheck` calls `/api/health` and exposes checking, connected, and offline UI states.
+- Local and Docker run instructions are documented in the component READMEs and
+  `ARCHITECTURE.md`.
+- Verification: backend tests pass, frontend production build and lint pass, and the live
+  frontend proxy reaches the backend health endpoint in Docker.
+
 Goal:
 
 - Establish runnable frontend and backend foundations.
@@ -163,6 +178,29 @@ Quality checks:
 - Frontend build succeeds.
 
 ### Milestone 2: Submission and Upload Flow
+
+Status: **Complete (verified 2026-08-16).**
+
+Implementation evidence:
+
+- `Submission` and immutable `ThesisVersion` records are implemented with raw SQL and
+  returned through typed Pydantic schemas.
+- `POST /api/submissions`, `POST /api/submissions/{id}/versions`, and
+  `GET /api/submissions/{id}` implement creation, versioned upload, and detail retrieval.
+- Uploads preserve file name, MIME type, byte size, status, creator, timestamp, storage path,
+  and an audit event linked to the created version.
+- The student workspace shows creation/upload progress, current status, version history,
+  successful uploads, pending analysis, and readable failure messages.
+- DOCX, PDF, TXT, and Markdown drafts are accepted up to 50 MB. Empty, oversized, and
+  unsupported files are rejected without creating a thesis version.
+- Per-submission locking serializes version allocation so concurrent uploads cannot overwrite
+  a prior version or claim the same version number.
+
+Quality verification:
+
+- Integration coverage proves that re-upload creates version 2 while preserving version 1.
+- Integration coverage checks upload metadata and one audit event per version.
+- Rejected-upload coverage proves the submission remains a draft with no version record.
 
 Goal:
 
@@ -234,6 +272,10 @@ Quality checks:
 
 ### Milestone 4: AI Reference Crawler and Crossref / DOI Verification
 
+Status: **Complete (Phase 3 review verified 2026-08-16).** Optional connectors now disable
+cleanly when unconfigured or unavailable and never emit fabricated fallback papers. DOI
+source failures retain per-source provenance and produce retryable/HITL-worthy evidence.
+
 Goal:
 
 - Verify references through the AI reference crawler, with Crossref / DOI as the primary source.
@@ -288,6 +330,10 @@ Quality checks:
 
 ### Milestone 5: Rubric Scoring and Risk Routing
 
+Status: **Complete (Phase 4 review verified 2026-08-16).** Tests cover every score band,
+the confidence boundary, DOI/year conflicts, and uncertainty routing. The student detail UI
+shows all four criteria, risk, confidence, explanation, and routing outcome.
+
 Goal:
 
 - Convert verification results into rubric scores and risk classes.
@@ -298,7 +344,7 @@ Implementation status:
 - `POST /api/submissions/{id}/score` creates a rubric score, risk assessment, and routing decision.
 - Low-risk, high-confidence submissions can be auto-approved and logged.
 - Medium-risk, high-risk, low-confidence, uncertain, or conflicting cases are routed to the review queue.
-- Relevance scoring is currently an MVP proxy based on citation/reference coverage; full claim-evidence relevance remains deferred.
+- Relevance scoring uses the latest claim-evidence analysis when available and falls back to citation/reference coverage when it has not run.
 
 Backend tasks:
 
@@ -337,6 +383,10 @@ Quality checks:
 - Conflicting signals route to review.
 
 ### Milestone 6: Supervisor HITL Review
+
+Status: **Complete (Phase 5 review verified 2026-08-16).** Final decisions are row-locked,
+cannot be replaced, require meaningful comments for rejection/revision, and become read-only
+with visible decision history and override status.
 
 Goal:
 
@@ -380,6 +430,10 @@ Quality checks:
 
 ### Milestone 7: Student Feedback
 
+Status: **Complete (Phase 6 review verified 2026-08-16).** Feedback renders each flagged
+reference, specific DOI/year issue, supporting evidence, individual revision actions,
+decision status, date, and explicit human-authority wording.
+
 Goal:
 
 - Give students useful feedback for flagged references and revision work.
@@ -415,6 +469,12 @@ Quality checks:
 - Feedback references the specific citation or issue.
 
 ### Milestone 8: Supervisor Analytics and Improvement Loop
+
+Status: **Complete for the safe MVP scope (Phase 7 review verified 2026-08-16).** Every
+scoring run records an auditable `priority-v1` learning-policy application. A supervisor's
+history can increase the priority of a case already routed to human review only after at
+least three decisions and a two-thirds reject/revision rate. It never changes rubric scores,
+risk bands, confidence thresholds, uncertainty escalation, or auto-approval eligibility.
 
 Goal:
 
@@ -579,7 +639,7 @@ Critical flow:
 
 - Add more academic data sources to the crawler, in the diagram's order of intent: Scopus, IEEE Xplore, ACM Digital Library, Google Scholar.
 - Add cross-source agreement scoring so conflicting sources escalate instead of silently picking a winner.
-- Add claim-evidence alignment.
+- Improve claim-evidence alignment with domain-specific semantic entailment after validating the deterministic MVP.
 - Add inattention pattern detection across versions, kept distinct from hallucination detection.
 - Add supervisor analytics.
 - Add configurable routing thresholds.

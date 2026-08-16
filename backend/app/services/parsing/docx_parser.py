@@ -205,7 +205,7 @@ def _looks_like_reference_start(text: str) -> bool:
 
 
 def _extract_reference_title(raw_text: str, start_index: int) -> str | None:
-    tail = raw_text[start_index:].strip(" .")
+    tail = raw_text[start_index:].lstrip(") ").strip(" .")
     if not tail:
         return None
 

@@ -40,6 +40,35 @@ export function SupervisorDashboardPanel(props: {
               label="Pending review"
               value={String(props.supervisorDashboard.pending_review_count)}
             />
+            <Metric
+              label="Completed decisions"
+              value={String(props.supervisorDashboard.completed_decision_count)}
+            />
+            <h3 className="h6 mt-4">Expert outcomes</h3>
+            {props.supervisorDashboard.decision_outcomes.length === 0 ? (
+              <p className="text-sm text-secondary">No expert outcomes recorded yet.</p>
+            ) : (
+              props.supervisorDashboard.decision_outcomes.map((outcome) => (
+                <p className="text-sm mb-1" key={outcome.label}>
+                  {outcome.label.replace('_', ' ')}: {outcome.count}
+                </p>
+              ))
+            )}
+            <h3 className="h6 mt-4">Confidence by outcome</h3>
+            {props.supervisorDashboard.confidence_by_decision.map((outcome) => (
+              <p className="text-sm mb-1" key={outcome.decision_type}>
+                {outcome.decision_type.replace('_', ' ')}: {Math.round(outcome.average_confidence * 100)}%
+                {' '}({outcome.count})
+              </p>
+            ))}
+            <h3 className="h6 mt-4">Common citation issues</h3>
+            {props.supervisorDashboard.common_issues.length === 0 ? (
+              <p className="text-sm text-secondary mb-0">No repeated issues detected yet.</p>
+            ) : (
+              props.supervisorDashboard.common_issues.map((issue) => (
+                <p className="text-sm mb-1" key={issue.issue}>{issue.issue}: {issue.count}</p>
+              ))
+            )}
           </div>
         )}
       </div>

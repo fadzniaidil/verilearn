@@ -4,17 +4,25 @@
 
 HITL-SVF is a Human-in-the-Loop Student Verification Framework for detecting AI hallucinations and student inattention in FYP thesis drafts or AI-assisted academic writing.
 
+Full framework title: **HITL-SVF: AI Hallucination vs Student Inattention Detection Framework with AI Reference Crawler and Human-in-the-Loop Verification**. Architecture diagram: `docs/WhatsApp Image 2026-05-02 at 9.08.35 PM (1).jpeg`.
+
 The system should combine automated reference and claim analysis with supervisor review. Never design the product as a fully autonomous academic judgement system. Medium-risk, high-risk, low-confidence, or conflicting cases must be routed to human review.
 
-Primary source of truth: `docs/project-plan.md`.
+Keep the two failure modes distinct: AI hallucination (fabricated sources, invented metadata, unsupported claims) and student inattention (careless citation behavior, repeated metadata mistakes, issues left unrevised across versions). They need different feedback and different routing emphasis.
+
+Primary source of truth for intent: `docs/project-plan.md`.
+Primary source of truth for what currently exists: `ARCHITECTURE.md`.
 
 ## Current Repository Shape
 
+- `ARCHITECTURE.md`: as-built system map — layers, routes, tables, deferred modules, known gaps.
 - `docs/`: project documentation and planning.
-- `backend/`: FastAPI backend application area.
-- `frontend/`: React.js + Vite + Tailwind CSS frontend application area.
+- `backend/`: FastAPI backend (`app/api/routes/`, `app/services/`, `app/schemas/`, `app/db/migrations/`).
+- `frontend/`: React.js + Vite + Tailwind CSS (`src/pages/`, `src/components/`, `src/api/`, `src/hooks/`, `src/types/`).
+- `.agents/SOULS/`: focused working identities. `.agents/SKILLS/`: stack-specific guides.
+- `.logs/`: dated, insert-only change logs.
 
-The repo is currently early-stage scaffolding. Prefer simple, explicit architecture until implementation patterns are established.
+The repo is past scaffolding. All seven layers have working code except claim-evidence analysis (2.2), which is deliberately deferred. Prefer simple, explicit architecture, and follow the patterns already established rather than introducing new ones. Read `ARCHITECTURE.md` before changing code.
 
 ## Technology Stack
 
@@ -33,8 +41,8 @@ Local note: if Node.js 26 is not installed, keep project configuration targeting
 Keep implementation aligned with the seven planned layers:
 
 1. Input Layer: student thesis upload, metadata, version tracking.
-2. AI Detection and Analysis Layer: citation extraction, claim analysis, hallucination detection, reference verification.
-3. Rubric Scoring Engine: existence, credibility, relevance, and accuracy scoring.
+2. AI Detection and Analysis Layer: citation extraction, claim analysis, hallucination detection, and the AI Reference Crawler Module for automated reference verification.
+3. Rubric Scoring Engine (AI pre-scoring): existence, credibility, relevance, and accuracy scoring. It prioritizes and explains review work; it is never the final academic mark.
 4. Decision Routing: auto-approval only for low-risk and high-confidence results; otherwise HITL review.
 5. HITL Layer: supervisor validation, approve/reject/revision decisions, comments, overrides.
 6. Data Management and Storage Layer: thesis repository, reference database, evaluation records, decision logs, audit trail.
@@ -65,7 +73,7 @@ Defer advanced analytics, multi-source academic verification, full claim-evidenc
 
 ## Suggested Core Entities
 
-Use these names as the initial shared vocabulary unless the chosen framework strongly suggests alternatives:
+Use these names as the shared domain vocabulary. Note that two live table names differ: the database has `document_references` (not `references`) and `crossref_lookup_cache` (not `reference_lookup_cache`). Use the real table names in SQL. `claims` and `claim_evidence_results` do not exist yet.
 
 - User
 - Student
@@ -112,18 +120,25 @@ Routing rules:
 
 ## API Direction
 
-Initial API routes should map to the project plan:
+All routes are mounted under `/api`; interactive docs at `/api/docs`. See `ARCHITECTURE.md` for the full implemented inventory. The core workflow routes:
 
+- `POST /api/auth/login`
+- `POST /api/admin/student-supervisor-assignments`
 - `POST /api/submissions`
 - `POST /api/submissions/{id}/versions`
 - `GET /api/submissions/{id}`
 - `POST /api/submissions/{id}/analyze`
 - `GET /api/submissions/{id}/analysis`
+- `POST /api/submissions/{id}/verify-references`
+- `POST /api/submissions/{id}/score`
+- `POST /api/v1/crawl/search`, `GET /api/v1/crawl/doi`, `POST /api/v1/crawl/download`
 - `GET /api/review-queue`
 - `GET /api/review-queue/{id}`
 - `POST /api/review-queue/{id}/decision`
 - `GET /api/students/{id}/feedback`
 - `GET /api/supervisors/{id}/dashboard`
+
+Do not change existing request/response shapes without saying so explicitly; the frontend consumes them through `frontend/src/api/`.
 
 ## Engineering Guidance
 
@@ -132,8 +147,11 @@ Initial API routes should map to the project plan:
 - Build the backend with FastAPI and Python 3.12.
 - Use raw SQL for persistence with parameterized queries and focused data-access modules.
 - Keep parsing, reference verification, scoring, and routing as separate services/modules.
-- Make external academic database connectors configurable.
+- Make external academic database connectors configurable. A missing API key must disable that one source, never fail the whole verification run.
 - Start with Crossref / DOI verification before adding other academic verification sources.
+- Record the originating source on every crawled record so cross-source conflicts stay visible.
+- Never integrate Sci-Hub or any access-bypass source. Paywalled or unresolvable sources are marked unavailable and review-worthy. Google Scholar goes through the licensed search API only, never direct scraping.
+- Migrations are immutable once applied: add a new numbered SQL file, never edit an existing one. Keep migrations additive and non-destructive.
 - Add tests around scoring, routing, parsing edge cases, and expert decision persistence.
 - Preserve academic fairness: avoid irreversible AI-only decisions for flagged cases.
 - Protect student data: avoid sending full thesis content to third-party services unless explicitly designed and documented.
@@ -149,7 +167,9 @@ Initial API routes should map to the project plan:
 
 ## Documentation Expectations
 
+- Update `ARCHITECTURE.md` in the same change whenever you add a route, table, service module, or page, or when a deferred module becomes real. A stale architecture map is worse than none.
 - Update `docs/project-plan.md` when product scope, route names, data models, or major sequencing changes.
+- Keep `CLAUDE.md` in step with this file.
 - Add implementation-specific docs when framework choices are made.
 - Keep `MEMORY.md` updated with stable decisions that future sessions should remember.
 - For any project change, create a dated log file in `.logs/` named `<YYYY-MM-DD>_<changes>.md`.

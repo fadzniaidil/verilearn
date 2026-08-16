@@ -1,8 +1,19 @@
-import { useCallback, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 
-import { assignStudentToSupervisor } from './api/admin'
+import {
+  assignStudentToSupervisor,
+  fetchResearchLibraryCandidates,
+  fetchResearchLibraryPapers,
+  ingestCrawlerPaper,
+  ingestResearchPaperContent,
+  fetchResearchPaperMarkdown,
+  type ResearchLibraryCandidate,
+  type ResearchLibraryPaper,
+} from './api/admin'
 import { login, type AuthSession, type UserRole } from './api/auth'
 import { fetchStudentFeedback, type StudentFeedbackDetail } from './api/feedback'
+import { fetchThesisKnowledgeGraph, type ThesisKnowledgeGraph } from './api/secondBrain'
+import { fetchMarkdownPaperContent, fetchMarkdownPapers, type MarkdownPaperSummary } from './api/markdownPapers'
 import {
   fetchReviewQueue,
   fetchReviewQueueDetail,
@@ -13,12 +24,14 @@ import {
 } from './api/review'
 import {
   analyzeSubmission,
+  analyzeSubmissionClaims,
   convertThesisVersionMarkdown,
   createSubmission,
   fetchSubmissionAnalysis,
   fetchThesisVersionMarkdown,
   scoreSubmission,
   type ParsedDocumentDetail,
+  type ClaimAnalysisRun,
   type ScoringResult,
   type SubmissionDetail,
   uploadThesisVersion,
@@ -30,13 +43,19 @@ import {
   type AssignedSupervisor,
 } from './api/students'
 import {
+  fetchEvidenceWorkspace,
   fetchSupervisorDashboard,
   fetchSupervisorSubmissions,
+  type EvidenceWorkspace,
   type SupervisorDashboard,
 } from './api/supervisors'
 import { getRoleOption, roleLabels } from './constants/roles'
 import { statusClasses } from './constants/status'
 import { useHealthCheck } from './hooks/useHealthCheck'
+import { createNavigationItem, fetchNavigationItems, updateNavigationItem, type NavigationItem, type NavigationItemInput } from './api/navigation'
+import { ProjectLogo } from './components/ProjectLogo'
+import { AppFooter } from './components/AppFooter'
+import { MarkdownDocument } from './components/MarkdownDocument'
 import { LoginPage } from './pages/LoginPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { StudentPage } from './pages/StudentPage'
@@ -44,6 +63,8 @@ import { SupervisorPage } from './pages/SupervisorPage'
 import { AdminPage } from './pages/AdminPage'
 import { ExaminerPage } from './pages/ExaminerPage'
 import { CoordinatorPage } from './pages/CoordinatorPage'
+import { MenuManagementPage } from './pages/MenuManagementPage'
+import { ResearchPapersPage } from './pages/ResearchPapersPage'
 import {
   initialAssignmentForm,
   initialDecisionForm,
@@ -57,6 +78,10 @@ import {
 function App() {
   const [session, setSession] = useState<AuthSession | null>(null)
   const [activePage, setActivePage] = useState<PageKey>('dashboard')
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
+  const [navigationItems, setNavigationItems] = useState<NavigationItem[]>([])
+  const [allNavigationItems, setAllNavigationItems] = useState<NavigationItem[]>([])
+  const [isLoadingNavigation, setIsLoadingNavigation] = useState(false)
   const apiState = useHealthCheck()
   const [loginRole, setLoginRole] = useState<UserRole>('student')
   const [loginUsername, setLoginUsername] = useState('student')
@@ -69,6 +94,7 @@ function App() {
   const [supervisorSubmissions, setSupervisorSubmissions] = useState<SubmissionDetail[]>([])
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [latestAnalysis, setLatestAnalysis] = useState<ParsedDocumentDetail | null>(null)
+  const [claimAnalysis, setClaimAnalysis] = useState<ClaimAnalysisRun | null>(null)
   const [scoringResult, setScoringResult] = useState<ScoringResult | null>(null)
   const [reviewQueue, setReviewQueue] = useState<ReviewQueueSummary[]>([])
   const [reviewDetail, setReviewDetail] = useState<ReviewQueueDetail | null>(null)
@@ -77,6 +103,8 @@ function App() {
   const [supervisorDashboard, setSupervisorDashboard] = useState<SupervisorDashboard | null>(
     null,
   )
+  const [evidenceWorkspace, setEvidenceWorkspace] = useState<EvidenceWorkspace | null>(null)
+  const [thesisKnowledgeGraph, setThesisKnowledgeGraph] = useState<ThesisKnowledgeGraph | null>(null)
   const [dashboardSupervisorId, setDashboardSupervisorId] = useState('')
   const [decisionForm, setDecisionForm] = useState<DecisionFormState>(initialDecisionForm)
   const [assignmentForm, setAssignmentForm] = useState<AssignmentFormState>(
@@ -93,8 +121,16 @@ function App() {
   const [isLoadingAssignedSupervisors, setIsLoadingAssignedSupervisors] = useState(false)
   const [isLoadingStudentSubmissions, setIsLoadingStudentSubmissions] = useState(false)
   const [isLoadingSupervisorSubmissions, setIsLoadingSupervisorSubmissions] = useState(false)
+  const [isLoadingEvidenceWorkspace, setIsLoadingEvidenceWorkspace] = useState(false)
+  const [isLoadingThesisKnowledgeGraph, setIsLoadingThesisKnowledgeGraph] = useState(false)
   const [isLoadingDashboard, setIsLoadingDashboard] = useState(false)
   const [isAssigningSupervisor, setIsAssigningSupervisor] = useState(false)
+  const [researchLibraryCandidates, setResearchLibraryCandidates] = useState<ResearchLibraryCandidate[]>([])
+  const [researchLibraryPapers, setResearchLibraryPapers] = useState<ResearchLibraryPaper[]>([])
+  const [isLoadingResearchLibrary, setIsLoadingResearchLibrary] = useState(false)
+  const [ingestingCrawlerPaperId, setIngestingCrawlerPaperId] = useState<string | null>(null)
+  const [markdownPapers, setMarkdownPapers] = useState<MarkdownPaperSummary[]>([])
+  const [isLoadingMarkdownPapers, setIsLoadingMarkdownPapers] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [markdownPreview, setMarkdownPreview] = useState<{
     title: string
@@ -104,17 +140,45 @@ function App() {
   const permissions = useMemo(() => new Set(session?.permissions ?? []), [session])
   const can = useCallback((permission: string) => permissions.has(permission), [permissions])
 
-  const navItems = useMemo(() => {
-    const items: Array<{ key: PageKey; label: string; permission: string }> = [
-      { key: 'dashboard', label: 'Dashboard', permission: 'dashboard:view' },
-      { key: 'student', label: 'Student Page', permission: 'submission:create' },
-      { key: 'supervisor', label: 'Supervisor Page', permission: 'review_queue:view' },
-      { key: 'admin', label: 'Admin Page', permission: 'users:manage' },
-      { key: 'examiner', label: 'Examiner Page', permission: 'rubric:view' },
-      { key: 'coordinator', label: 'Coordinator Page', permission: 'reports:view' },
-    ]
-    return items.filter((item) => can(item.permission))
-  }, [can])
+  const navItems = useMemo(
+    () => navigationItems.filter((item) => !item.permission || can(item.permission)),
+    [can, navigationItems],
+  )
+
+  const navigateTo = useCallback((item: NavigationItem, replace = false) => {
+    setActivePage(item.page_key as PageKey)
+    window.history[replace ? 'replaceState' : 'pushState']({ pageKey: item.page_key }, '', item.route)
+  }, [])
+
+  const loadNavigation = useCallback(async (role: UserRole, includeInactive = false) => {
+    setIsLoadingNavigation(true)
+    try {
+      const items = await fetchNavigationItems(includeInactive ? undefined : role, includeInactive)
+      if (includeInactive) setAllNavigationItems(items)
+      else setNavigationItems(items)
+      return items
+    } finally {
+      setIsLoadingNavigation(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!session || navigationItems.length === 0) return
+    const syncFromUrl = () => {
+      const item = navigationItems.find((candidate) => candidate.route === window.location.pathname)
+      if (item && (!item.permission || can(item.permission))) setActivePage(item.page_key as PageKey)
+    }
+    syncFromUrl()
+    window.addEventListener('popstate', syncFromUrl)
+    return () => window.removeEventListener('popstate', syncFromUrl)
+  }, [can, navigationItems, session])
+
+  useEffect(() => {
+    if (activePage === 'menu-management' && can('settings:manage')) void handleLoadAllNavigation()
+    if (activePage === 'research-papers' && can('research_library:view')) void handleLoadMarkdownPapers()
+    // Loading is keyed to entering the management screen; refreshes are explicit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePage])
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -123,7 +187,10 @@ function App() {
     try {
       const authSession = await login(loginUsername, loginPassword)
       setSession(authSession)
-      setActivePage((authSession.landing_page as PageKey) || 'dashboard')
+      const menus = await loadNavigation(authSession.user.role)
+      const requested = menus.find((item) => item.route === window.location.pathname)
+      const landing = requested ?? menus.find((item) => item.page_key === authSession.landing_page) ?? menus[0]
+      if (landing) navigateTo(landing, true)
       setForm((current) => ({
         ...current,
         student_name:
@@ -170,6 +237,7 @@ function App() {
       setSubmission(created)
       setStudentSubmissions((current) => [created, ...current])
       setLatestAnalysis(null)
+      setClaimAnalysis(null)
       setScoringResult(null)
       setStudentFeedback([])
       setDashboardSupervisorId(created.supervisor_id ?? '')
@@ -192,6 +260,7 @@ function App() {
         current.map((item) => (item.id === updated.id ? updated : item)),
       )
       setLatestAnalysis(null)
+      setClaimAnalysis(null)
       setScoringResult(null)
       setSelectedFile(null)
       setMessage('Thesis version uploaded successfully.')
@@ -256,6 +325,19 @@ function App() {
     }
   }
 
+  async function handleAnalyzeClaims() {
+    if (!submission) return
+    setMessage('Claim and evidence analysis is running locally.')
+    try {
+      const result = await analyzeSubmissionClaims(submission.id)
+      setClaimAnalysis(result)
+      setScoringResult(null)
+      setMessage(`Claim analysis complete: ${result.claim_count} claims, ${result.review_required_count} requiring human review.`)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Claim analysis failed')
+    }
+  }
+
   async function handleScoreAndRoute() {
     if (!submission) return
     setIsScoring(true)
@@ -298,8 +380,95 @@ function App() {
     try {
       const detail = await fetchReviewQueueDetail(itemId)
       setReviewDetail(detail)
+      if (session?.user.role === 'examiner') void handleOpenThesisKnowledgeGraph(detail.item.submission_id)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Review detail failed')
+    }
+  }
+
+  async function handleOpenThesisKnowledgeGraph(submissionId: string) {
+    setIsLoadingThesisKnowledgeGraph(true)
+    setThesisKnowledgeGraph(null)
+    try {
+      const graph = await fetchThesisKnowledgeGraph(submissionId)
+      setThesisKnowledgeGraph(graph)
+      setMessage('Thesis relationship graph loaded.')
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Thesis relationship graph failed')
+    } finally {
+      setIsLoadingThesisKnowledgeGraph(false)
+    }
+  }
+
+  async function handleLoadResearchLibrary() {
+    setIsLoadingResearchLibrary(true)
+    try {
+      const [candidates, papers] = await Promise.all([
+        fetchResearchLibraryCandidates(),
+        fetchResearchLibraryPapers(),
+      ])
+      setResearchLibraryCandidates(candidates)
+      setResearchLibraryPapers(papers)
+      setMessage('Research library loaded.')
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Research library load failed')
+    } finally {
+      setIsLoadingResearchLibrary(false)
+    }
+  }
+
+  async function handleLoadMarkdownPapers() {
+    setIsLoadingMarkdownPapers(true)
+    try {
+      setMarkdownPapers(await fetchMarkdownPapers())
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Research-paper collection failed to load')
+    } finally {
+      setIsLoadingMarkdownPapers(false)
+    }
+  }
+
+  async function handleOpenMarkdownPaper(paper: MarkdownPaperSummary) {
+    try {
+      setMarkdownPreview({ title: paper.title, content: await fetchMarkdownPaperContent(paper.id) })
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Paper failed to open')
+    }
+  }
+
+  async function handleIngestCrawlerPaper(crawlerPaperId: string) {
+    setIngestingCrawlerPaperId(crawlerPaperId)
+    try {
+      const paper = await ingestCrawlerPaper(crawlerPaperId)
+      await handleLoadResearchLibrary()
+      setMessage(`Ingested into second brain: ${paper.title}`)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Crawler paper ingestion failed')
+    } finally {
+      setIngestingCrawlerPaperId(null)
+    }
+  }
+
+  async function handleIngestPaperContent(paperId: string) {
+    setIngestingCrawlerPaperId(paperId)
+    try {
+      const content = await ingestResearchPaperContent(paperId)
+      await handleLoadResearchLibrary()
+      setMessage(`Paper content ${content.extraction_status}: version ${content.version_number}.`)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Paper content ingestion failed')
+    } finally {
+      setIngestingCrawlerPaperId(null)
+    }
+  }
+
+  async function handleOpenPaperMarkdown(paperId: string, artifactId: string) {
+    try {
+      const content = await fetchResearchPaperMarkdown(paperId, artifactId)
+      const paper = researchLibraryPapers.find((candidate) => candidate.id === paperId)
+      setMarkdownPreview({ title: paper?.title ?? 'Research paper', content })
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Paper Markdown load failed')
     }
   }
 
@@ -407,6 +576,21 @@ function App() {
     }
   }
 
+  async function handleOpenEvidenceWorkspace(submissionId: string) {
+    if (!session?.user.id) return
+    setIsLoadingEvidenceWorkspace(true)
+    setEvidenceWorkspace(null)
+    try {
+      const workspace = await fetchEvidenceWorkspace(session.user.id, submissionId)
+      setEvidenceWorkspace(workspace)
+      setMessage('Evidence workspace loaded.')
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Evidence workspace load failed')
+    } finally {
+      setIsLoadingEvidenceWorkspace(false)
+    }
+  }
+
   async function handleLoadDashboard() {
     const supervisorId = dashboardSupervisorId || submission?.supervisor_id
     if (!supervisorId) {
@@ -479,6 +663,26 @@ function App() {
     }
   }
 
+  async function handleLoadAllNavigation() {
+    try {
+      await loadNavigation(session?.user.role ?? 'admin', true)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Menu loading failed')
+    }
+  }
+
+  async function handleSaveNavigation(payload: NavigationItemInput, id?: string) {
+    setMessage(null)
+    try {
+      if (id) await updateNavigationItem(id, payload)
+      else await createNavigationItem(payload)
+      await Promise.all([loadNavigation(session?.user.role ?? 'admin'), loadNavigation('admin', true)])
+      setMessage(`Menu item ${id ? 'updated' : 'created'} successfully.`)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Menu save failed')
+    }
+  }
+
   if (!session) {
     return (
       <LoginPage
@@ -503,47 +707,48 @@ function App() {
   }
 
   return (
-    <main className="g-sidenav-show app-shell min-vh-100">
-      <aside className="sidenav navbar navbar-vertical navbar-expand-xs border-0 border-radius-xl my-3 fixed-start ms-3 app-sidenav">
+    <main className={`g-sidenav-show app-shell min-vh-100 ${isSidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+      <aside className="sidenav app-sidenav" aria-label="Primary navigation">
         <div className="sidenav-header px-3 pt-3">
           <div className="sidenav-brand">
-            <span className={`role-mark role-mark-sm ${getRoleOption(session.user.role).accent}`}>
-              HS
-            </span>
-            <div>
-              <span className="navbar-brand m-0 text-white font-weight-bold">HITL-SVF</span>
-              <p className="text-xs text-white-50 mt-1 mb-0">{roleLabels[session.user.role]}</p>
-            </div>
+            <ProjectLogo compact={isSidebarCollapsed} />
           </div>
         </div>
-        <hr className="horizontal light mt-0 mb-2" />
-        <div className="collapse navbar-collapse w-auto h-auto">
+        {!isSidebarCollapsed && <p className="sidebar-role">{roleLabels[session.user.role]}</p>}
+        <div className="sidebar-navigation">
           <ul className="navbar-nav">
             {navItems.map((item) => (
-              <li className="nav-item" key={item.key}>
+              <li className="nav-item" key={item.id}>
                 <button
                   type="button"
                   className={`nav-link text-white border-0 w-100 text-start ${
-                    activePage === item.key ? 'active bg-gradient-primary' : ''
+                    activePage === item.page_key ? 'active' : ''
                   }`}
-                  onClick={() => setActivePage(item.key)}
+                  onClick={() => navigateTo(item)}
+                  title={isSidebarCollapsed ? item.label : undefined}
                 >
-                  <span className="nav-link-text ms-1">{item.label}</span>
+                  <span className="nav-icon" aria-hidden="true">{item.label.slice(0, 1)}</span>
+                  {!isSidebarCollapsed && <span className="nav-link-text">{item.label}</span>}
                 </button>
               </li>
             ))}
           </ul>
         </div>
+        <button className="sidebar-toggle" type="button" onClick={() => setIsSidebarCollapsed((value) => !value)} aria-label={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+          <span aria-hidden="true">{isSidebarCollapsed ? '›' : '‹'}</span>{!isSidebarCollapsed && 'Collapse menu'}
+        </button>
       </aside>
 
       <section className="main-content position-relative max-height-vh-100 h-100 border-radius-lg">
-        <nav className="navbar navbar-main navbar-expand-lg px-0 mx-4 app-topbar border-radius-xl">
-          <div className="container-fluid py-1 px-3">
+        <nav className="app-topbar">
+          <div className="topbar-identity">
+            <button className="mobile-menu-button" type="button" onClick={() => setIsSidebarCollapsed((value) => !value)} aria-label="Toggle menu">☰</button>
             <div>
-              <p className="text-xs text-secondary mb-0">Signed in as</p>
+              <p className="text-xs text-secondary mb-0">{navItems.find((item) => item.page_key === activePage)?.label ?? 'Workspace'}</p>
               <h1 className="h5 mb-0">{session.user.name}</h1>
             </div>
-            <div className="d-flex align-items-center gap-2">
+          </div>
+            <div className="topbar-actions">
               <span className={statusClasses[apiState.status]}>{apiState.status}</span>
               <button
                 className="btn btn-outline-primary btn-sm mb-0"
@@ -551,6 +756,7 @@ function App() {
                 onClick={() => {
                   setSession(null)
                   setActivePage('dashboard')
+                  window.history.replaceState({}, '', '/')
                   setLoginUsername(getRoleOption(loginRole).demoUsername)
                   setLoginPassword(getRoleOption(loginRole).demoPassword)
                 }}
@@ -558,10 +764,9 @@ function App() {
                 Sign out
               </button>
             </div>
-          </div>
         </nav>
 
-        <div className="container-fluid py-4">
+        <div className="app-content">
           {message && (
             <div className="alert alert-info text-white shadow-sm" role="status">
               {message}
@@ -587,6 +792,7 @@ function App() {
               selectedFile={selectedFile}
               setSelectedFile={setSelectedFile}
               latestAnalysis={latestAnalysis}
+              claimAnalysis={claimAnalysis}
               scoringResult={scoringResult}
               studentFeedback={studentFeedback}
               assignedSupervisors={assignedSupervisors}
@@ -603,6 +809,7 @@ function App() {
               onAnalyze={handleAnalyze}
               onRefreshAnalysis={handleRefreshAnalysis}
               onVerifyReferences={handleVerifyReferences}
+              onAnalyzeClaims={handleAnalyzeClaims}
               onScoreAndRoute={handleScoreAndRoute}
               onLoadFeedback={handleLoadFeedback}
               onLoadAssignedSupervisors={handleLoadAssignedSupervisors}
@@ -610,6 +817,10 @@ function App() {
               onSelectSubmission={setSubmission}
               onOpenMarkdown={handleOpenMarkdown}
               onConvertMarkdown={handleConvertMarkdown}
+              thesisKnowledgeGraph={thesisKnowledgeGraph}
+              isLoadingThesisKnowledgeGraph={isLoadingThesisKnowledgeGraph}
+              onOpenThesisKnowledgeGraph={() => submission && handleOpenThesisKnowledgeGraph(submission.id)}
+              onCloseThesisKnowledgeGraph={() => setThesisKnowledgeGraph(null)}
             />
           )}
 
@@ -628,11 +839,28 @@ function App() {
               isSubmittingDecision={isSubmittingDecision}
               isLoadingDashboard={isLoadingDashboard}
               isLoadingSupervisorSubmissions={isLoadingSupervisorSubmissions}
+              evidenceWorkspace={evidenceWorkspace}
+              isLoadingEvidenceWorkspace={isLoadingEvidenceWorkspace}
               onRefreshQueue={handleRefreshQueue}
               onOpenReview={handleOpenReview}
               onSubmitDecision={handleSubmitDecision}
               onLoadDashboard={handleLoadDashboard}
               onLoadSupervisorSubmissions={handleLoadSupervisorSubmissions}
+              onOpenEvidenceWorkspace={handleOpenEvidenceWorkspace}
+              onCloseEvidenceWorkspace={() => setEvidenceWorkspace(null)}
+              thesisKnowledgeGraph={thesisKnowledgeGraph}
+              isLoadingThesisKnowledgeGraph={isLoadingThesisKnowledgeGraph}
+              onOpenThesisKnowledgeGraph={handleOpenThesisKnowledgeGraph}
+              onCloseThesisKnowledgeGraph={() => setThesisKnowledgeGraph(null)}
+            />
+          )}
+
+          {activePage === 'research-papers' && can('research_library:view') && (
+            <ResearchPapersPage
+              papers={markdownPapers}
+              isLoading={isLoadingMarkdownPapers}
+              onRefresh={handleLoadMarkdownPapers}
+              onOpenPaper={handleOpenMarkdownPaper}
             />
           )}
 
@@ -643,6 +871,14 @@ function App() {
               setAssignmentForm={setAssignmentForm}
               isAssigningSupervisor={isAssigningSupervisor}
               onAssignStudentSupervisor={handleAssignStudentSupervisor}
+              researchLibraryCandidates={researchLibraryCandidates}
+              researchLibraryPapers={researchLibraryPapers}
+              isLoadingResearchLibrary={isLoadingResearchLibrary}
+              ingestingCrawlerPaperId={ingestingCrawlerPaperId}
+              onLoadResearchLibrary={handleLoadResearchLibrary}
+              onIngestCrawlerPaper={handleIngestCrawlerPaper}
+              onIngestPaperContent={handleIngestPaperContent}
+              onOpenPaperMarkdown={handleOpenPaperMarkdown}
             />
           )}
 
@@ -653,6 +889,9 @@ function App() {
               onRefreshQueue={handleRefreshQueue}
               onOpenReview={handleOpenReview}
               isLoadingQueue={isLoadingQueue}
+              thesisKnowledgeGraph={thesisKnowledgeGraph}
+              isLoadingThesisKnowledgeGraph={isLoadingThesisKnowledgeGraph}
+              onCloseThesisKnowledgeGraph={() => setThesisKnowledgeGraph(null)}
             />
           )}
 
@@ -665,7 +904,11 @@ function App() {
               onLoadDashboard={handleLoadDashboard}
             />
           )}
+          {activePage === 'menu-management' && can('settings:manage') && (
+            <MenuManagementPage items={allNavigationItems} isLoading={isLoadingNavigation} onSave={handleSaveNavigation} onRefresh={handleLoadAllNavigation} />
+          )}
         </div>
+        <AppFooter />
         {markdownPreview && (
           <div className="markdown-modal" role="dialog" aria-modal="true">
             <div className="markdown-modal-panel">
@@ -684,7 +927,7 @@ function App() {
                   Close
                 </button>
               </div>
-              <pre className="markdown-preview">{markdownPreview.content}</pre>
+              <article className="markdown-preview"><MarkdownDocument content={markdownPreview.content} /></article>
             </div>
           </div>
         )}

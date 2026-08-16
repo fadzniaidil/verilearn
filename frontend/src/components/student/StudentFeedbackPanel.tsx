@@ -30,11 +30,33 @@ export function StudentFeedbackPanel({
         ) : (
           feedback.map((item) => (
             <div className="feedback-item" key={item.id}>
-              <span className="badge bg-gradient-info">{item.decision_status}</span>
+              <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <span className="badge bg-gradient-info">
+                  {item.decision_status.replaceAll('_', ' ')}
+                </span>
+                <time className="text-xs text-secondary" dateTime={item.created_at}>
+                  {new Date(item.created_at).toLocaleDateString()}
+                </time>
+              </div>
               <p className="text-sm mt-2 mb-1">{item.summary}</p>
-              <p className="text-xs text-secondary mb-0">
-                {item.revision_suggestions.join(' ')}
-              </p>
+              <h3 className="h6 mt-3 mb-2">Issues and evidence</h3>
+              <div className="d-grid gap-2">
+                {item.issues.map((issue, index) => (
+                  <div className="metric-box" key={`${issue.reference_id ?? 'overall'}-${index}`}>
+                    <p className="text-sm font-weight-bold mb-1">{issue.citation_or_reference}</p>
+                    <p className="text-sm mb-1">{issue.issue}</p>
+                    <p className="text-xs text-secondary mb-0">Evidence: {issue.evidence}</p>
+                  </div>
+                ))}
+              </div>
+              <h3 className="h6 mt-3 mb-2">Revision suggestions</h3>
+              <ul className="text-sm text-secondary mb-0 ps-3">
+                {item.revision_suggestions.map((suggestion, index) => (
+                  <li className="mb-1" key={`${item.id}-suggestion-${index}`}>
+                    {suggestion}
+                  </li>
+                ))}
+              </ul>
             </div>
           ))
         )}

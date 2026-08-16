@@ -3,6 +3,29 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 
+class AIProviderSettingsUpdate(BaseModel):
+    provider: str = Field(pattern="^(openai|anthropic|ollama)$")
+    model: str = Field(min_length=1, max_length=120)
+    enabled: bool
+    api_key: str | None = Field(default=None, min_length=8, max_length=500)
+
+
+class AIProviderSettingsDetail(BaseModel):
+    provider: str
+    model: str
+    enabled: bool
+    api_key_configured: bool
+    encryption_configured: bool
+    updated_at: datetime
+
+
+class AIProviderTestResult(BaseModel):
+    success: bool
+    provider: str
+    model: str
+    message: str
+
+
 class StudentSupervisorAssignmentCreate(BaseModel):
     student_username: str = Field(min_length=1, max_length=120)
     supervisor_username: str = Field(min_length=1, max_length=120)

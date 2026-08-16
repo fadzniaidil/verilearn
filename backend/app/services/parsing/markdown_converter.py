@@ -3,6 +3,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from docx import Document
+
 
 @dataclass(frozen=True)
 class MarkdownConversionResult:
@@ -21,11 +23,12 @@ def convert_to_markdown(
     suffix = path.suffix.lower()
     mime = mime_type or ""
 
-    if (
-        suffix in {".docx", ".pdf"}
-        or "wordprocessingml.document" in mime
-        or mime == "application/pdf"
-    ):
+    if suffix == ".docx" or "wordprocessingml.document" in mime:
+        return _convert_docx(
+            path,
+            original_filename=original_filename,
+        )
+    if suffix == ".pdf" or mime == "application/pdf":
         return _convert_with_docling(
             path,
             original_filename=original_filename,
@@ -52,6 +55,35 @@ def write_markdown(path: Path, result: MarkdownConversionResult) -> None:
     path.write_text(result.markdown_text, encoding="utf-8")
 
 
+def _convert_docx(path: Path, *, original_filename: str) -> MarkdownConversionResult:
+    document = Document(path)
+    blocks: list[str] = []
+    for paragraph in document.paragraphs:
+        text = paragraph.text.strip()
+        if text:
+            blocks.append(_escape_markdown_line(text))
+
+    for table in document.tables:
+        rows = [[_escape_markdown_line(cell.text) for cell in row.cells] for row in table.rows]
+        if not rows:
+            continue
+        width = max(len(row) for row in rows)
+        normalized = [row + [""] * (width - len(row)) for row in rows]
+        blocks.append("\n".join([
+            "| " + " | ".join(normalized[0]) + " |",
+            "| " + " | ".join(["---"] * width) + " |",
+            *("| " + " | ".join(row) + " |" for row in normalized[1:]),
+        ]))
+
+    return _markdown_document(
+        title=original_filename,
+        source_format="docx",
+        parser_engine="python-docx",
+        body="\n\n".join(blocks),
+        warnings=[],
+    )
+
+
 def _convert_with_docling(
     path: Path,
     *,
@@ -68,7 +100,7 @@ def _convert_with_docling(
             raise RuntimeError(
                 "Docling document conversion is not installed. Install the "
                 "`document-conversion` optional dependency on a supported platform "
-                "to convert PDF or DOCX uploads."
+                "to convert PDF uploads."
             ) from exc
         raise
 

@@ -74,7 +74,40 @@ export function ReviewDetailPanel(props: {
             </div>
           ))}
         </div>
-        {props.canDecide && (
+        {detail.claim_analysis && (
+          <section className="mt-4" aria-labelledby="review-claims-heading">
+            <h3 className="h6" id="review-claims-heading">Claim-evidence analysis</h3>
+            <p className="text-sm text-secondary">
+              {detail.claim_analysis.claim_count} claims · {detail.claim_analysis.review_required_count} require expert review
+            </p>
+            <div className="d-grid gap-2">
+              {detail.claim_analysis.claims.map((claim) => (
+                <div className="metric-box" key={claim.id}>
+                  <div className="d-flex flex-wrap gap-2 mb-2">
+                    <span className="badge bg-gradient-secondary">{claim.claim_type}</span>
+                    <span className={`badge ${claim.evidence[0]?.support_status === 'supported' ? 'bg-success' : 'bg-warning'}`}>
+                      {claim.evidence[0]?.support_status.replaceAll('_', ' ') ?? 'unverified'}
+                    </span>
+                    {claim.logical_consistency_status === 'possible_conflict' && <span className="badge bg-danger">possible conflict</span>}
+                  </div>
+                  <p className="text-sm font-weight-bold mb-1">{claim.claim_text}</p>
+                  <p className="text-xs text-secondary mb-0">{claim.evidence[0]?.explanation}</p>
+                  {claim.evidence[0]?.evidence_json.ai_assessment && (
+                    <p className="text-xs mt-2 mb-1"><strong>Grounded AI:</strong> {claim.evidence[0].evidence_json.ai_assessment.failure_mode.replaceAll('_', ' ')} · confidence {Math.round(claim.evidence[0].evidence_json.ai_assessment.confidence * 100)}%</p>
+                  )}
+                  {claim.evidence[0]?.evidence_json.ingested_paper_excerpts?.map((item) => (
+                    <details className="mt-2" key={item.evidence_id}>
+                      <summary className="text-xs font-weight-bold">Ingested evidence: {item.paper_title}</summary>
+                      <p className="text-xs text-secondary mt-1 mb-0">{item.excerpt}</p>
+                      <span className="text-xs text-secondary">Evidence ID: {item.evidence_id}</span>
+                    </details>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+        {props.canDecide && detail.item.status !== 'decided' && (
           <>
             <hr />
             <h3 className="h6">Expert Decision</h3>
@@ -118,6 +151,25 @@ export function ReviewDetailPanel(props: {
               </button>
             </div>
           </>
+        )}
+        {detail.item.status === 'decided' && (
+          <div className="alert alert-info mt-4 mb-0" role="status">
+            This case has a final expert decision and is now read-only.
+          </div>
+        )}
+        {detail.decisions.length > 0 && (
+          <section className="mt-4" aria-labelledby="decision-history-heading">
+            <h3 className="h6" id="decision-history-heading">Decision history</h3>
+            {detail.decisions.map((decision) => (
+              <div className="border-top py-3" key={decision.id}>
+                <p className="text-sm font-weight-bold mb-1">
+                  {decision.decision_type.replace('_', ' ')}
+                  {decision.overrides_routing ? ' · routing overridden' : ''}
+                </p>
+                <p className="text-sm mb-0">{decision.comments}</p>
+              </div>
+            ))}
+          </section>
         )}
       </div>
     </div>

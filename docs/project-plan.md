@@ -136,6 +136,11 @@ Deliverables:
 
 The MVP now includes a lightweight login surface for workflow testing. It is not production identity management yet; it provides role profiles and permission-gated pages so the system can be evaluated from each user perspective.
 
+Login sets a signed HttpOnly session cookie for authenticated thesis knowledge-graph access.
+The graph is limited to a student's own thesis, a supervisor's assigned thesis, or a thesis
+already routed for examiner review. This protection must be extended to older routes before
+the login layer is considered production-ready.
+
 Initial roles:
 
 | Role | Primary Page | Main Permissions |
@@ -175,6 +180,23 @@ Output:
 - Factuality warnings.
 
 #### 2.2 Argument and Claim Analysis
+
+MVP implementation status (2026-08-16): implemented as a local deterministic analyzer with
+an optional, explicitly enabled structured LLM assessment of claim/reference evidence.
+Runs are immutable and tied to a parsed thesis version. It extracts factual, quantitative,
+causal, and comparative claims; aligns nearby citations with bibliography and verification
+records; records support/factuality uncertainty; estimates argument strength; and flags
+possible logical conflicts for human review. The LLM receives bounded claim and citation/
+reference metadata rather than full thesis content, cannot erase deterministic uncertainty,
+and cannot make final decisions. Advanced full-text semantic entailment remains deferred.
+Administrators configure OpenAI, Anthropic Claude, or Ollama Cloud through an admin-only
+setup panel. Ollama Cloud uses its direct authenticated API and structured JSON responses. API
+keys are encrypted at rest and never returned to the browser or written to audit details.
+
+Hallucination detection follows an ingestion-first grounding policy. AI claim assessment runs
+only when the research library contains relevant extracted paper text. The model must cite
+retrieved evidence identifiers, and missing evidence produces an unverified/human-review result
+rather than an automated hallucination accusation.
 
 Responsibilities:
 
@@ -384,6 +406,10 @@ Model improvement (AI learning loop):
 - Track recurring false positives and false negatives.
 - Feed results back into two places specifically: the reference crawler (source priority, matching thresholds) and the rubric scoring engine (criterion weights, routing thresholds).
 - Improvement must adjust prioritization and scoring only. It must never widen autonomous approval for high-risk or low-confidence cases.
+- Current safe MVP implementation: versioned policy `priority-v1` uses at least three
+  supervisor decisions and a two-thirds reject/revision rate to raise only the review
+  priority of future cases already routed to a human. Every application is persisted;
+  scores, risk bands, confidence gates, and auto-approval eligibility remain unchanged.
 
 Inattention pattern detection:
 
@@ -569,7 +595,7 @@ MVP features:
 Deferred features:
 
 - Multi-source verification beyond Crossref.
-- Full claim-evidence analysis.
+- Advanced model-based claim entailment and domain-specific factual verification.
 - Advanced inattention pattern detection.
 - Model retraining loop.
 - Deep analytics dashboard.
@@ -604,6 +630,9 @@ Suggested endpoints:
 | --- | --- | --- |
 | POST | `/api/auth/login` | Authenticate by username/password and return role permissions. |
 | POST | `/api/admin/student-supervisor-assignments` | Assign a student to a supervisor. |
+| GET | `/api/navigation/items` | List database-backed navigation items by role. |
+| POST | `/api/navigation/items` | Create a navigation item for the application shell. |
+| PUT | `/api/navigation/items/{id}` | Update a navigation item, including visibility and ordering. |
 | POST | `/api/submissions` | Create a thesis submission. |
 | POST | `/api/submissions/{id}/versions` | Upload a new thesis version. |
 | GET | `/api/submissions/{id}` | View submission details. |
@@ -618,6 +647,14 @@ Suggested endpoints:
 | POST | `/api/review-queue/{id}/decision` | Submit expert decision. |
 | GET | `/api/students/{id}/feedback` | View student feedback. |
 | GET | `/api/supervisors/{id}/dashboard` | View supervisor analytics. |
+| GET | `/api/supervisors/{id}/submissions/{submission_id}/evidence-workspace` | View the assigned submission's version-scoped claim and reference evidence. |
+| GET | `/api/submissions/{id}/knowledge-graph` | View the authenticated user's authorized thesis relationship graph. |
+| GET | `/api/admin/research-library/candidates` | List stored crawler records available for curated ingestion. |
+| GET | `/api/admin/research-library/papers` | List curated shared-library papers and DOI link counts. |
+| POST | `/api/admin/research-library/ingest` | Promote a crawler record into the shared second brain with admin audit provenance. |
+| POST | `/api/admin/research-library/papers/{paper_id}/content` | Copy and convert an existing local crawler PDF into versioned second-brain storage. |
+| GET | `/api/admin/research-library/papers/{paper_id}/content/{artifact_id}/markdown` | Download an authenticated extracted Markdown artifact. |
+| GET | `/api/research-library/papers` | List safe ingested-paper metadata for authenticated admins and supervisors. |
 
 ## Success Metrics
 
@@ -660,3 +697,6 @@ Suggested endpoints:
 - Should low-risk auto-approval be enabled immediately or only after validation data is collected?
 - What confidence threshold should trigger human review?
 - How should expert overrides be weighted in future model improvement?
+# Shared research-papers page
+
+Admins and supervisors can browse the repository's ingested Markdown-paper corpus from the dedicated `/research-papers` page. The supporting read-only APIs are `GET /api/research-library/markdown-papers` and `GET /api/research-library/markdown-papers/{paper_id}`. This catalogue supports human research and review; it does not make academic judgements.

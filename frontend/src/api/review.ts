@@ -1,5 +1,6 @@
 import type {
   ParsedDocumentDetail,
+  ClaimAnalysisRun,
   RiskAssessmentDetail,
   RubricScoreDetail,
 } from './submissions'
@@ -38,6 +39,7 @@ export type ReviewQueueDetail = {
   rubric_score: RubricScoreDetail
   risk_assessment: RiskAssessmentDetail
   decisions: ExpertDecisionDetail[]
+  claim_analysis: ClaimAnalysisRun | null
 }
 
 export type ExpertDecisionPayload = {

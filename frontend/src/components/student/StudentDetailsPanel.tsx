@@ -1,4 +1,4 @@
-import type { ParsedDocumentDetail, ScoringResult, SubmissionDetail } from '../../api/submissions'
+import type { ClaimAnalysisRun, ParsedDocumentDetail, ScoringResult, SubmissionDetail } from '../../api/submissions'
 import type { AssignedSupervisor } from '../../api/students'
 import { formatBytes } from '../../lib/format'
 import { RiskBadge } from '../RiskBadge'
@@ -10,6 +10,7 @@ export function StudentDetailsPanel({
   onChangeTab,
   submission,
   latestAnalysis,
+  claimAnalysis,
   scoringResult,
   assignedSupervisors,
   onOpenMarkdown,
@@ -19,6 +20,7 @@ export function StudentDetailsPanel({
   onChangeTab: (tab: DetailTab) => void
   submission: SubmissionDetail | null
   latestAnalysis: ParsedDocumentDetail | null
+  claimAnalysis: ClaimAnalysisRun | null
   scoringResult: ScoringResult | null
   assignedSupervisors: AssignedSupervisor[]
   onOpenMarkdown: (versionId: string) => void
@@ -200,19 +202,62 @@ export function StudentDetailsPanel({
                         ))}
                       </div>
                     )}
+                    {claimAnalysis && (
+                      <section className="mt-4" aria-labelledby="claim-analysis-heading">
+                        <h3 className="h6" id="claim-analysis-heading">Claim and evidence analysis</h3>
+                        <p className="text-sm text-secondary">
+                          {claimAnalysis.claim_count} claims · {claimAnalysis.supported_count} supported · {claimAnalysis.review_required_count} require human review
+                        </p>
+                        <div className="d-grid gap-2">
+                          {claimAnalysis.claims.map((claim) => (
+                            <div className="metric-box" key={claim.id}>
+                              <div className="d-flex flex-wrap gap-2 mb-2">
+                                <span className="badge bg-gradient-secondary">{claim.claim_type}</span>
+                                <span className={`badge ${claim.evidence[0]?.support_status === 'supported' ? 'bg-success' : 'bg-warning'}`}>
+                                  {claim.evidence[0]?.support_status.replaceAll('_', ' ') ?? 'unverified'}
+                                </span>
+                              </div>
+                              <p className="text-sm font-weight-bold mb-1">{claim.claim_text}</p>
+                              <p className="text-xs text-secondary mb-0">{claim.evidence[0]?.explanation}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+                    )}
                   </>
                 )}
                 {scoringResult && (
-                  <div className="analysis-routing mt-4">
-                    <div>
+                  <div className="mt-4">
+                    <div className="analysis-routing">
+                      <div>
                       <p className="text-sm text-secondary mb-0">Rubric score</p>
                       <h4 className="h3 mb-0">{scoringResult.rubric_score.total_score}/20</h4>
+                      </div>
+                      <div>
+                        <RiskBadge level={scoringResult.risk_assessment.risk_level} />
+                        <p className="text-sm text-secondary mt-2 mb-1">
+                          {scoringResult.risk_assessment.explanation}
+                        </p>
+                        <p className="text-xs text-secondary mb-0">
+                          Routing: {scoringResult.risk_assessment.routing_decision.replaceAll('_', ' ')}
+                          {' · '}Confidence: {Math.round(scoringResult.risk_assessment.confidence * 100)}%
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <RiskBadge level={scoringResult.risk_assessment.risk_level} />
-                      <p className="text-sm text-secondary mt-2 mb-0">
-                        {scoringResult.risk_assessment.explanation}
-                      </p>
+                    <div className="row g-2 mt-2" aria-label="Rubric criterion scores">
+                      {[
+                        ['Existence', scoringResult.rubric_score.existence_score],
+                        ['Credibility', scoringResult.rubric_score.credibility_score],
+                        ['Relevance', scoringResult.rubric_score.relevance_score],
+                        ['Accuracy', scoringResult.rubric_score.accuracy_score],
+                      ].map(([label, score]) => (
+                        <div className="col-6 col-lg-3" key={label}>
+                          <div className="metric-box h-100">
+                            <p className="text-xs text-secondary mb-1">{label}</p>
+                            <p className="font-weight-bold mb-0">{score}/5</p>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 )}

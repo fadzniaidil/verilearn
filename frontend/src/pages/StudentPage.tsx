@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 
 import type { StudentFeedbackDetail } from '../api/feedback'
-import type { ParsedDocumentDetail, ScoringResult, SubmissionDetail } from '../api/submissions'
+import type { ClaimAnalysisRun, ParsedDocumentDetail, ScoringResult, SubmissionDetail } from '../api/submissions'
 import type { AssignedSupervisor } from '../api/students'
 import { AssignedSupervisorPanel } from '../components/student/AssignedSupervisorPanel'
 import { CurrentSubmissionCard } from '../components/student/CurrentSubmissionCard'
@@ -12,6 +12,8 @@ import { PageIntro } from '../components/PageIntro'
 import { WorkflowSteps } from '../components/WorkflowSteps'
 import { SubmissionStatusSummary } from '../components/student/SubmissionStatusSummary'
 import type { FormState } from '../types'
+import type { ThesisKnowledgeGraph } from '../api/secondBrain'
+import { ThesisKnowledgeGraphPanel } from '../components/second-brain/ThesisKnowledgeGraphPanel'
 
 export function StudentPage(props: {
   form: FormState
@@ -21,6 +23,7 @@ export function StudentPage(props: {
   selectedFile: File | null
   setSelectedFile: (file: File | null) => void
   latestAnalysis: ParsedDocumentDetail | null
+  claimAnalysis: ClaimAnalysisRun | null
   scoringResult: ScoringResult | null
   studentFeedback: StudentFeedbackDetail[]
   assignedSupervisors: AssignedSupervisor[]
@@ -37,6 +40,7 @@ export function StudentPage(props: {
   onAnalyze: () => void
   onRefreshAnalysis: () => void
   onVerifyReferences: () => void
+  onAnalyzeClaims: () => void
   onScoreAndRoute: () => void
   onLoadFeedback: () => void
   onLoadAssignedSupervisors: () => void
@@ -44,6 +48,10 @@ export function StudentPage(props: {
   onSelectSubmission: (submission: SubmissionDetail) => void
   onOpenMarkdown: (versionId: string) => void
   onConvertMarkdown: (versionId: string) => void
+  thesisKnowledgeGraph: ThesisKnowledgeGraph | null
+  isLoadingThesisKnowledgeGraph: boolean
+  onOpenThesisKnowledgeGraph: () => void
+  onCloseThesisKnowledgeGraph: () => void
 }) {
   const {
     form,
@@ -53,6 +61,7 @@ export function StudentPage(props: {
     selectedFile,
     setSelectedFile,
     latestAnalysis,
+    claimAnalysis,
     scoringResult,
     studentFeedback,
     assignedSupervisors,
@@ -114,6 +123,7 @@ export function StudentPage(props: {
             selectedFile={selectedFile}
             setSelectedFile={setSelectedFile}
             latestAnalysis={latestAnalysis}
+            claimAnalysis={claimAnalysis}
             scoringResult={scoringResult}
             isCreating={props.isCreating}
             isUploading={props.isUploading}
@@ -129,6 +139,7 @@ export function StudentPage(props: {
             onAnalyze={props.onAnalyze}
             onRefreshAnalysis={props.onRefreshAnalysis}
             onVerifyReferences={props.onVerifyReferences}
+            onAnalyzeClaims={props.onAnalyzeClaims}
             onScoreAndRoute={props.onScoreAndRoute}
           />
           <SubmissionStatusSummary
@@ -158,11 +169,28 @@ export function StudentPage(props: {
           />
         </div>
         <div className="col-12">
+          {submission?.current_version_id && (
+            <div className="d-flex justify-content-end mb-3">
+              <button className="btn btn-outline-dark mb-0" type="button" onClick={props.onOpenThesisKnowledgeGraph}>
+                Open thesis relationship graph
+              </button>
+            </div>
+          )}
+          {(props.thesisKnowledgeGraph || props.isLoadingThesisKnowledgeGraph) && (
+            <div className="mb-4">
+              <ThesisKnowledgeGraphPanel
+                graph={props.thesisKnowledgeGraph}
+                isLoading={props.isLoadingThesisKnowledgeGraph}
+                onClose={props.onCloseThesisKnowledgeGraph}
+              />
+            </div>
+          )}
           <StudentDetailsPanel
             activeTab={activeDetailTab}
             onChangeTab={setActiveDetailTab}
             submission={submission}
             latestAnalysis={latestAnalysis}
+            claimAnalysis={claimAnalysis}
             scoringResult={scoringResult}
             assignedSupervisors={assignedSupervisors}
             onOpenMarkdown={props.onOpenMarkdown}

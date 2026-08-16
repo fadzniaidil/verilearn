@@ -1,6 +1,5 @@
 import json
 import re
-import shutil
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,6 +15,9 @@ from app.schemas.submissions import (
 )
 from app.services.parsing.markdown_converter import convert_to_markdown, write_markdown
 
+ALLOWED_THESIS_EXTENSIONS = {".docx", ".pdf", ".txt", ".md"}
+UPLOAD_CHUNK_SIZE = 1024 * 1024
+
 
 def _new_id() -> str:
     return str(uuid4())
@@ -24,6 +26,25 @@ def _new_id() -> str:
 def _safe_filename(filename: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", filename).strip("._")
     return cleaned or "upload.bin"
+
+
+def _write_validated_upload(file: UploadFile, target_path: Path) -> int:
+    file_size = 0
+    try:
+        with target_path.open("wb") as output:
+            while chunk := file.file.read(UPLOAD_CHUNK_SIZE):
+                file_size += len(chunk)
+                if file_size > settings.max_upload_size_bytes:
+                    raise ValueError(
+                        f"Thesis draft exceeds the {settings.max_upload_size_bytes // (1024 * 1024)} MB upload limit."
+                    )
+                output.write(chunk)
+        if file_size == 0:
+            raise ValueError("Thesis draft cannot be empty.")
+        return file_size
+    except Exception:
+        target_path.unlink(missing_ok=True)
+        raise
 
 
 def _username_from_email(email: str) -> str:
@@ -318,46 +339,57 @@ def create_thesis_version(
     submission_id: str,
     file: UploadFile,
 ) -> SubmissionDetail:
-    submission = connection.execute(
-        """
-        SELECT s.id, s.student_id
-        FROM submissions s
-        WHERE s.id = %s
-        """,
-        (submission_id,),
-    ).fetchone()
-    if submission is None:
-        raise KeyError(submission_id)
+    original_filename = file.filename or ""
+    suffix = Path(original_filename).suffix.lower()
+    if suffix not in ALLOWED_THESIS_EXTENSIONS:
+        supported = ", ".join(sorted(ALLOWED_THESIS_EXTENSIONS))
+        raise ValueError(f"Unsupported thesis file type. Upload one of: {supported}.")
 
-    next_version_row = connection.execute(
-        """
-        SELECT COALESCE(MAX(version_number), 0) + 1 AS next_version
-        FROM thesis_versions
-        WHERE submission_id = %s
-        """,
-        (submission_id,),
-    ).fetchone()
-    version_number = int(next_version_row["next_version"])
-    version_id = _new_id()
-    safe_name = _safe_filename(file.filename or "upload.bin")
-    target_dir = settings.upload_dir / submission_id / f"v{version_number}"
-    target_dir.mkdir(parents=True, exist_ok=True)
-    target_path = target_dir / f"{version_id}_{safe_name}"
+    target_path: Path | None = None
+    markdown_path: Path | None = None
+    # A session advisory lock covers both filesystem work and the database
+    # insert, preventing two requests from choosing the same version number.
+    connection.execute("SELECT pg_advisory_lock(hashtext(%s))", (submission_id,))
+    try:
+        with connection.transaction():
+            # Serialize uploads for one submission so concurrent requests cannot
+            # allocate the same immutable version number.
+            submission = connection.execute(
+                """
+                SELECT s.id, s.student_id
+                FROM submissions s
+                WHERE s.id = %s
+                FOR UPDATE
+                """,
+                (submission_id,),
+            ).fetchone()
+            if submission is None:
+                raise KeyError(submission_id)
 
-    with target_path.open("wb") as output:
-        shutil.copyfileobj(file.file, output)
+            next_version_row = connection.execute(
+                """
+                SELECT COALESCE(MAX(version_number), 0) + 1 AS next_version
+                FROM thesis_versions
+                WHERE submission_id = %s
+                """,
+                (submission_id,),
+            ).fetchone()
+            version_number = int(next_version_row["next_version"])
+            version_id = _new_id()
+            safe_name = _safe_filename(original_filename)
+            target_dir = settings.upload_dir / submission_id / f"v{version_number}"
+            target_dir.mkdir(parents=True, exist_ok=True)
+            target_path = target_dir / f"{version_id}_{safe_name}"
+            file_size = _write_validated_upload(file, target_path)
+            relative_path = str(target_path)
+            markdown_path, markdown_status, markdown_error, markdown_engine, markdown_warnings = _convert_upload_to_markdown(
+                target_path=target_path,
+                version_id=version_id,
+                safe_name=safe_name,
+                original_filename=original_filename,
+                mime_type=file.content_type,
+            )
 
-    file_size = target_path.stat().st_size
-    relative_path = str(Path(target_path))
-    markdown_path, markdown_status, markdown_error, markdown_engine, markdown_warnings = _convert_upload_to_markdown(
-        target_path=target_path,
-        version_id=version_id,
-        safe_name=safe_name,
-        original_filename=file.filename or safe_name,
-        mime_type=file.content_type,
-    )
-
-    with connection.transaction():
         connection.execute(
             """
             INSERT INTO thesis_versions (
@@ -422,6 +454,14 @@ def create_thesis_version(
                 "markdown_error": markdown_error,
             },
         )
+    except Exception:
+        if target_path is not None:
+            target_path.unlink(missing_ok=True)
+        if markdown_path is not None:
+            markdown_path.unlink(missing_ok=True)
+        raise
+    finally:
+        connection.execute("SELECT pg_advisory_unlock(hashtext(%s))", (submission_id,))
 
     return get_submission(connection, submission_id)
 

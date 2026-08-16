@@ -59,6 +59,15 @@ def test_verified_reference_with_flags_still_reported() -> None:
     issues = _feedback_issues([_reference("verified", uncertainty_flags=["publication_year_conflict"])])
     assert len(issues) == 1
     assert issues[0]["reference_id"] == "ref-1"
+    assert "publication year conflicts" in issues[0]["issue"]
+
+
+def test_doi_and_year_conflicts_are_named_for_constructive_correction() -> None:
+    issues = _feedback_issues(
+        [_reference("conflict", uncertainty_flags=["doi_conflict", "publication_year_conflict"])]
+    )
+    assert "DOI and publication year conflict" in issues[0]["issue"]
+    assert issues[0]["citation_or_reference"] == "Smith, J. (2021). Some paper."
 
 
 def test_no_issues_falls_back_to_overall_submission_placeholder() -> None:
@@ -90,3 +99,9 @@ def test_summary_never_claims_final_academic_authority() -> None:
     summary = _summary("My Thesis", "revision_required", "Fix references.")
     assert "do not replace academic judgement" in summary
     assert "revision required" in summary
+
+
+def test_summary_omits_empty_supervisor_comment_label() -> None:
+    summary = _summary("My Thesis", "approved", "")
+    assert "Supervisor comment:" not in summary
+    assert "Current decision status: approved" in summary

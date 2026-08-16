@@ -9,6 +9,7 @@ from app.schemas.review import (
     ReviewQueueList,
 )
 from app.services.review import (
+    ReviewAlreadyDecidedError,
     create_expert_decision,
     get_review_queue_detail,
     list_review_queue,
@@ -47,5 +48,10 @@ async def post_expert_decision(
 ) -> ExpertDecisionDetail:
     try:
         return create_expert_decision(connection, review_queue_item_id, payload)
+    except ReviewAlreadyDecidedError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="This review item already has a final expert decision",
+        ) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Review queue item not found") from exc

@@ -156,7 +156,13 @@ def _feedback_issues(references: list[dict]) -> list[dict]:
         if status == "verified" and not flags:
             continue
 
-        if status == "not_found":
+        if "doi_conflict" in flags and "publication_year_conflict" in flags:
+            issue = "The DOI and publication year conflict with the matched metadata."
+        elif "doi_conflict" in flags:
+            issue = "The DOI conflicts with the matched metadata."
+        elif "publication_year_conflict" in flags:
+            issue = "The publication year conflicts with the matched metadata."
+        elif status == "not_found":
             issue = "The reference could not be matched in Crossref during review."
         elif status == "conflict":
             issue = "The extracted reference conflicts with matched metadata."
@@ -209,9 +215,11 @@ def _revision_suggestions(decision_type: str, issues: list[dict], decision_comme
 
 def _summary(title: str, decision_status: str, decision_comments: str) -> str:
     status_text = decision_status.replace("_", " ")
-    return (
+    summary = (
         f"Feedback for '{title}' is based on supervisor review plus stored citation and reference evidence. "
         f"Current decision status: {status_text}. "
-        "Automated checks are used to support review and do not replace academic judgement. "
-        f"Supervisor comment: {decision_comments}"
+        "Automated checks are used to support review and do not replace academic judgement."
     )
+    if decision_comments:
+        summary += f" Supervisor comment: {decision_comments}"
+    return summary

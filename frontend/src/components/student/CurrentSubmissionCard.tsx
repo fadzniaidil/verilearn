@@ -1,6 +1,6 @@
 import type { FormEvent } from 'react'
 
-import type { ParsedDocumentDetail, ScoringResult, SubmissionDetail } from '../../api/submissions'
+import type { ClaimAnalysisRun, ParsedDocumentDetail, ScoringResult, SubmissionDetail } from '../../api/submissions'
 import { formatBytes } from '../../lib/format'
 import type { FormState } from '../../types'
 
@@ -11,6 +11,7 @@ export function CurrentSubmissionCard(props: {
   selectedFile: File | null
   setSelectedFile: (file: File | null) => void
   latestAnalysis: ParsedDocumentDetail | null
+  claimAnalysis: ClaimAnalysisRun | null
   scoringResult: ScoringResult | null
   isCreating: boolean
   isUploading: boolean
@@ -26,6 +27,7 @@ export function CurrentSubmissionCard(props: {
   onAnalyze: () => void
   onRefreshAnalysis: () => void
   onVerifyReferences: () => void
+  onAnalyzeClaims: () => void
   onScoreAndRoute: () => void
 }) {
   const {
@@ -35,6 +37,7 @@ export function CurrentSubmissionCard(props: {
     selectedFile,
     setSelectedFile,
     latestAnalysis,
+    claimAnalysis,
     scoringResult,
   } = props
   const latestVersion = submission?.versions.at(-1) ?? null
@@ -160,6 +163,7 @@ export function CurrentSubmissionCard(props: {
               <input
                 id="thesis-file-input"
                 type="file"
+                accept=".docx,.pdf,.txt,.md"
                 className="form-control"
                 disabled={props.isUploading}
                 onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)}
@@ -170,7 +174,7 @@ export function CurrentSubmissionCard(props: {
                 </p>
               ) : (
                 <p className="text-xs text-secondary mt-2 mb-0">
-                  Upload a new draft whenever the thesis changes.
+                  Accepted formats: DOCX, PDF, TXT, or Markdown. Maximum size: 50 MB.
                 </p>
               )}
             </div>
@@ -193,6 +197,16 @@ export function CurrentSubmissionCard(props: {
                   onClick={props.onAnalyze}
                 >
                   {props.isAnalyzing ? 'Analyzing...' : 'Run analysis'}
+                </button>
+              )}
+              {latestAnalysis && !scoringResult && (
+                <button
+                  className="btn btn-outline-dark mb-0"
+                  type="button"
+                  disabled={!latestAnalysis}
+                  onClick={props.onAnalyzeClaims}
+                >
+                  {claimAnalysis ? 'Re-run claim analysis' : 'Analyze claims'}
                 </button>
               )}
               {latestAnalysis && !scoringResult && (

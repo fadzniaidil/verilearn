@@ -1,11 +1,14 @@
 import type { ExpertDecisionPayload, ReviewQueueDetail, ReviewQueueSummary } from '../api/review'
 import type { SubmissionDetail } from '../api/submissions'
-import type { SupervisorDashboard } from '../api/supervisors'
+import type { EvidenceWorkspace, SupervisorDashboard } from '../api/supervisors'
+import { EvidenceWorkspacePanel } from '../components/EvidenceWorkspacePanel'
 import { PageIntro } from '../components/PageIntro'
 import { ReviewDetailPanel } from '../components/ReviewDetailPanel'
 import { ReviewQueueList } from '../components/ReviewQueueList'
 import { SupervisorDashboardPanel } from '../components/SupervisorDashboardPanel'
 import type { DecisionFormState } from '../types'
+import type { ThesisKnowledgeGraph } from '../api/secondBrain'
+import { ThesisKnowledgeGraphPanel } from '../components/second-brain/ThesisKnowledgeGraphPanel'
 
 export function SupervisorPage(props: {
   canDecide: boolean
@@ -21,11 +24,19 @@ export function SupervisorPage(props: {
   isSubmittingDecision: boolean
   isLoadingDashboard: boolean
   isLoadingSupervisorSubmissions: boolean
+  evidenceWorkspace: EvidenceWorkspace | null
+  isLoadingEvidenceWorkspace: boolean
   onRefreshQueue: () => void
   onOpenReview: (itemId: string) => void
   onSubmitDecision: (decision: ExpertDecisionPayload['decision_type']) => void
   onLoadDashboard: () => void
   onLoadSupervisorSubmissions: () => void
+  onOpenEvidenceWorkspace: (submissionId: string) => void
+  onCloseEvidenceWorkspace: () => void
+  thesisKnowledgeGraph: ThesisKnowledgeGraph | null
+  isLoadingThesisKnowledgeGraph: boolean
+  onOpenThesisKnowledgeGraph: (submissionId: string) => void
+  onCloseThesisKnowledgeGraph: () => void
 }) {
   return (
     <>
@@ -40,6 +51,8 @@ export function SupervisorPage(props: {
             items={props.supervisorSubmissions}
             isLoading={props.isLoadingSupervisorSubmissions}
             onRefresh={props.onLoadSupervisorSubmissions}
+            onOpenEvidenceWorkspace={props.onOpenEvidenceWorkspace}
+            onOpenThesisKnowledgeGraph={props.onOpenThesisKnowledgeGraph}
           />
           <ReviewQueueList
             items={props.reviewQueue}
@@ -50,7 +63,17 @@ export function SupervisorPage(props: {
           <SupervisorDashboardPanel {...props} />
         </div>
         <div className="col-lg-8">
-          <ReviewDetailPanel {...props} />
+          {props.thesisKnowledgeGraph || props.isLoadingThesisKnowledgeGraph ? (
+            <ThesisKnowledgeGraphPanel graph={props.thesisKnowledgeGraph} isLoading={props.isLoadingThesisKnowledgeGraph} onClose={props.onCloseThesisKnowledgeGraph} />
+          ) : props.evidenceWorkspace || props.isLoadingEvidenceWorkspace ? (
+            <EvidenceWorkspacePanel
+              workspace={props.evidenceWorkspace}
+              isLoading={props.isLoadingEvidenceWorkspace}
+              onClose={props.onCloseEvidenceWorkspace}
+            />
+          ) : (
+            <ReviewDetailPanel {...props} />
+          )}
         </div>
       </div>
     </>
@@ -61,10 +84,14 @@ function SupervisorSubmissionList({
   items,
   isLoading,
   onRefresh,
+  onOpenEvidenceWorkspace,
+  onOpenThesisKnowledgeGraph,
 }: {
   items: SubmissionDetail[]
   isLoading: boolean
   onRefresh: () => void
+  onOpenEvidenceWorkspace: (submissionId: string) => void
+  onOpenThesisKnowledgeGraph: (submissionId: string) => void
 }) {
   return (
     <div className="card mb-4">
@@ -94,7 +121,15 @@ function SupervisorSubmissionList({
                   version{item.versions.length === 1 ? '' : 's'}
                 </small>
               </span>
-              <span className="badge bg-gradient-secondary">{item.status}</span>
+              <span className="d-flex flex-column align-items-end gap-2">
+                <span className="badge bg-gradient-secondary">{item.status}</span>
+                <button className="btn btn-outline-dark btn-sm mb-0" type="button" onClick={() => onOpenEvidenceWorkspace(item.id)}>
+                  Evidence workspace
+                </button>
+                <button className="btn btn-outline-dark btn-sm mb-0" type="button" onClick={() => onOpenThesisKnowledgeGraph(item.id)}>
+                  Relationship graph
+                </button>
+              </span>
             </div>
           ))
         )}

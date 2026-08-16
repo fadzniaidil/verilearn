@@ -1,0 +1,11 @@
+# Host node_modules must never enter the image: npm ci installs them for the
+# container's platform, and copying host builds breaks native deps.
+node_modules/
+dist/
+.vite/
+
+.env
+.env.*
+Dockerfile
+.dockerignore
+.DS_Store

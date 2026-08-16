@@ -1,10 +1,13 @@
 import base64
 import hashlib
 import hmac
+import json
+import time
 
 from psycopg import Connection
 
 from app.schemas.auth import AuthLoginRequest, AuthSession, AuthUser
+from app.core.config import settings
 
 ROLE_PROFILES = {
     "student": {
@@ -15,6 +18,7 @@ ROLE_PROFILES = {
             "submission:upload",
             "analysis:run",
             "feedback:view",
+            "evidence_graph:view",
         ],
     },
     "supervisor": {
@@ -25,6 +29,8 @@ ROLE_PROFILES = {
             "review_queue:decide",
             "supervisor_dashboard:view",
             "student_feedback:create",
+            "evidence_graph:view",
+            "research_library:view",
         ],
     },
     "admin": {
@@ -36,6 +42,8 @@ ROLE_PROFILES = {
             "student_supervisor:assign",
             "settings:manage",
             "audit:view",
+            "research_library:ingest",
+            "research_library:view",
             "review_queue:view",
             "supervisor_dashboard:view",
         ],
@@ -47,6 +55,7 @@ ROLE_PROFILES = {
             "review_queue:view",
             "analysis:view",
             "rubric:view",
+            "evidence_graph:view",
         ],
     },
     "programme_coordinator": {
@@ -59,6 +68,40 @@ ROLE_PROFILES = {
         ],
     },
 }
+
+
+def create_session_token(user: AuthUser, now: int | None = None) -> str:
+    issued_at = int(time.time()) if now is None else now
+    payload = json.dumps(
+        {"user_id": user.id, "role": user.role, "issued_at": issued_at},
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    encoded = base64.urlsafe_b64encode(payload).rstrip(b"=")
+    signature = hmac.new(settings.session_secret.encode("utf-8"), encoded, hashlib.sha256).digest()
+    return f"{encoded.decode('ascii')}.{base64.urlsafe_b64encode(signature).rstrip(b'=').decode('ascii')}"
+
+
+def verify_session_token(token: str, now: int | None = None) -> dict:
+    try:
+        encoded_text, signature_text = token.split(".", 1)
+        encoded = encoded_text.encode("ascii")
+        provided = base64.urlsafe_b64decode(signature_text + "=" * (-len(signature_text) % 4))
+        expected = hmac.new(settings.session_secret.encode("utf-8"), encoded, hashlib.sha256).digest()
+        if not hmac.compare_digest(provided, expected):
+            raise ValueError("invalid signature")
+        payload = json.loads(
+            base64.urlsafe_b64decode(encoded_text + "=" * (-len(encoded_text) % 4)).decode("utf-8")
+        )
+        current_time = int(time.time()) if now is None else now
+        issued_at = int(payload["issued_at"])
+        if issued_at > current_time + 60 or current_time - issued_at > settings.session_max_age_seconds:
+            raise ValueError("expired token")
+        if payload["role"] not in ROLE_PROFILES:
+            raise ValueError("invalid role")
+        return payload
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError("invalid session token") from exc
 
 
 def verify_password(password: str, password_hash: str) -> bool:

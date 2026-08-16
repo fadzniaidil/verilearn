@@ -3,8 +3,11 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .venv/
-storage/
-backend/storage/
+/storage/
+/backend/storage/*
+!/backend/storage/second-brain/
+/backend/storage/second-brain/*
+!/backend/storage/second-brain/README.md
 
 # Node
 node_modules/

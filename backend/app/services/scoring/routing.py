@@ -10,6 +10,7 @@ from app.schemas.scoring import (
     RubricScoreDetail,
     ScoringResult,
 )
+from app.services.learning import evaluate_priority_policy, get_learning_evidence, record_policy_application
 
 
 HIGH_CONFIDENCE_THRESHOLD = 0.82
@@ -38,8 +39,24 @@ def score_and_route_submission(connection: Connection, submission_id: str) -> Sc
     if not references:
         raise NoReferencesToScoreError(submission_id)
 
-    score = _calculate_rubric(parsed_document, references)
+    claim_summary = _latest_claim_summary(connection, parsed_document["id"])
+    score = _calculate_rubric(parsed_document, references, claim_summary)
     risk = _classify_risk(score["total_score"], score["confidence"], score["uncertainty_flags"])
+    supervisor_row = connection.execute(
+        "SELECT supervisor_id FROM submissions WHERE id = %s", (submission_id,)
+    ).fetchone()
+    supervisor_id = supervisor_row["supervisor_id"] if supervisor_row else None
+    learning_policy = evaluate_priority_policy(
+        risk["priority"],
+        get_learning_evidence(connection, supervisor_id),
+        eligible_for_human_review=risk["routing_decision"] == "human_review_required",
+    )
+    # Learning may only prioritize human work. It cannot change risk,
+    # confidence, or eligibility for autonomous approval.
+    if risk["routing_decision"] == "human_review_required":
+        risk["priority"] = learning_policy.applied_priority
+        if learning_policy.changed:
+            risk["explanation"] = f'{risk["explanation"]} {learning_policy.explanation}'
     rubric_score_id = _new_id()
     risk_assessment_id = _new_id()
     review_queue_item_id = _new_id() if risk["routing_decision"] == "human_review_required" else None
@@ -101,6 +118,12 @@ def score_and_route_submission(connection: Connection, submission_id: str) -> Sc
                 json.dumps(score["uncertainty_flags"]),
             ),
         )
+        learning_application_id = record_policy_application(
+            connection,
+            risk_assessment_id=risk_assessment_id,
+            supervisor_id=supervisor_id,
+            policy=learning_policy,
+        )
         review_queue_item = None
         if review_queue_item_id:
             review_queue_item = _insert_review_queue_item(
@@ -133,6 +156,9 @@ def score_and_route_submission(connection: Connection, submission_id: str) -> Sc
                 "routing_decision": risk["routing_decision"],
                 "total_score": score["total_score"],
                 "confidence": score["confidence"],
+                "learning_policy_application_id": learning_application_id,
+                "learning_policy_version": learning_policy.policy_version,
+                "learning_priority_changed": learning_policy.changed,
             },
         )
 
@@ -193,7 +219,23 @@ def _references_with_latest_verifications(connection: Connection, parsed_documen
     ).fetchall()
 
 
-def _calculate_rubric(parsed_document: dict, references: list[dict]) -> dict:
+def _latest_claim_summary(connection: Connection, parsed_document_id: str) -> dict | None:
+    return connection.execute(
+        """
+        SELECT id, claim_count, supported_count, review_required_count, uncertainty_flags
+        FROM claim_analysis_runs
+        WHERE parsed_document_id = %s
+        ORDER BY created_at DESC LIMIT 1
+        """,
+        (parsed_document_id,),
+    ).fetchone()
+
+
+def _calculate_rubric(
+    parsed_document: dict,
+    references: list[dict],
+    claim_summary: dict | None = None,
+) -> dict:
     verification_statuses = [reference["verification_status"] for reference in references]
     verification_confidences = [
         float(reference["verification_confidence"])
@@ -212,7 +254,16 @@ def _calculate_rubric(parsed_document: dict, references: list[dict]) -> dict:
     credibility_score = _round_criterion(
         [_credibility_points(reference) for reference in references]
     )
-    relevance_score = _relevance_score(parsed_document, references, uncertainty_flags)
+    if claim_summary and claim_summary["claim_count"]:
+        supported_ratio = claim_summary["supported_count"] / claim_summary["claim_count"]
+        relevance_score = max(1, min(5, round(1 + supported_ratio * 4)))
+        uncertainty_flags.extend(claim_summary["uncertainty_flags"] or [])
+        if claim_summary["review_required_count"]:
+            uncertainty_flags.append("claim_evidence_review_required")
+        relevance_explanation = "Based on stored claim-to-citation and verified-reference alignment."
+    else:
+        relevance_score = _relevance_score(parsed_document, references, uncertainty_flags)
+        relevance_explanation = "MVP proxy based on citation/reference coverage because claim analysis has not run."
     accuracy_score = _round_criterion(
         [_accuracy_points(reference) for reference in references]
     )
@@ -230,7 +281,7 @@ def _calculate_rubric(parsed_document: dict, references: list[dict]) -> dict:
         "explanation": {
             "existence": "Based on Crossref existence states for extracted references.",
             "credibility": "Based on DOI, venue, and Crossref match status. Indexing beyond Crossref is not yet assessed.",
-            "relevance": "MVP proxy based on citation/reference coverage; full claim-evidence relevance is deferred.",
+            "relevance": relevance_explanation,
             "accuracy": "Based on DOI/year conflicts and metadata agreement with Crossref.",
         },
     }
@@ -325,7 +376,8 @@ def _classify_risk(total_score: int, confidence: float, uncertainty_flags: list[
         risk_level = "low"
         priority = "normal"
 
-    high_confidence = confidence >= HIGH_CONFIDENCE_THRESHOLD and not _review_worthy_flags(uncertainty_flags)
+    review_worthy_flags = _review_worthy_flags(uncertainty_flags)
+    high_confidence = confidence >= HIGH_CONFIDENCE_THRESHOLD and not review_worthy_flags
     routing_decision = (
         "auto_approved"
         if risk_level == "low" and high_confidence
@@ -335,6 +387,10 @@ def _classify_risk(total_score: int, confidence: float, uncertainty_flags: list[
         explanation = "High-risk rubric score requires prioritized supervisor review."
     elif risk_level == "medium":
         explanation = "Medium-risk rubric score requires supervisor review."
+    elif review_worthy_flags:
+        explanation = (
+            "Low-risk score has uncertain or conflicting signals that require supervisor review."
+        )
     elif routing_decision == "human_review_required":
         explanation = "Low-risk score is not high-confidence enough for auto-approval."
     else:

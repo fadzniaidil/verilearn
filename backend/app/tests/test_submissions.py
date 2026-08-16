@@ -1,3 +1,4 @@
+import os
 from collections.abc import Iterator
 from io import BytesIO
 from uuid import uuid4
@@ -11,12 +12,17 @@ from app.db.connection import get_connection
 from app.main import create_app
 from app.services.references.crossref import CrossrefLookup, CrossrefWork
 
+# Integration tests need a real PostgreSQL. The default targets a local server;
+# in Docker the database is the `db` service, so allow an override rather than
+# hardcoding a host that only exists outside a container.
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "postgresql://root@localhost:5432/hitl_svf_test")
+
 
 @pytest.fixture()
 def client(tmp_path) -> Iterator[TestClient]:
     original_database_url = settings.database_url
     original_upload_dir = settings.upload_dir
-    settings.database_url = "postgresql://root@localhost:5432/hitl_svf_test"
+    settings.database_url = TEST_DATABASE_URL
     settings.upload_dir = tmp_path / "uploads"
 
     app = create_app()
@@ -26,6 +32,14 @@ def client(tmp_path) -> Iterator[TestClient]:
             connection.execute(
                 """
                 TRUNCATE
+                  research_library_reference_links,
+                  research_library_content_versions,
+                  research_library_sources,
+                  research_library_papers,
+                  claim_evidence_results,
+                  claims,
+                  claim_analysis_runs,
+                  learning_policy_applications,
                   audit_events,
                   student_supervisor_assignments,
                   student_feedback,
@@ -34,6 +48,7 @@ def client(tmp_path) -> Iterator[TestClient]:
                   risk_assessments,
                   rubric_scores,
                   reference_verifications,
+                  reference_crawler_papers,
                   crossref_lookup_cache,
                   citations,
                   document_references,
@@ -103,6 +118,21 @@ def test_create_submission_and_upload_versions(client: TestClient) -> None:
     assert detail_response.status_code == 200
     assert len(detail_response.json()["versions"]) == 2
 
+    for connection in get_connection():
+        upload_events = connection.execute(
+            """
+            SELECT entity_id, details_json
+            FROM audit_events
+            WHERE entity_type = 'thesis_version' AND action = 'uploaded'
+              AND details_json->>'submission_id' = %s
+            ORDER BY created_at
+            """,
+            (submission["id"],),
+        ).fetchall()
+        assert len(upload_events) == 2
+        assert [event["details_json"]["version_number"] for event in upload_events] == [1, 2]
+        assert upload_events[1]["entity_id"] == latest["versions"][1]["id"]
+
     student_list_response = client.get(
         f"/api/students/{submission['student_id']}/submissions",
     )
@@ -116,9 +146,42 @@ def test_create_submission_and_upload_versions(client: TestClient) -> None:
     assert supervisor_list_response.json()["items"][0]["id"] == submission["id"]
 
 
-def test_upload_docx_creates_markdown_review_copy(client: TestClient) -> None:
-    pytest.importorskip("docling")
+def test_upload_rejects_empty_and_unsupported_files_without_creating_versions(
+    client: TestClient,
+) -> None:
+    create_response = client.post(
+        "/api/submissions",
+        json={
+            "title": "Upload Validation Test",
+            "student_name": "Aina Student",
+            "student_email": "aina-upload-validation@example.com",
+            "supervisor_name": "Dr Review",
+            "supervisor_email": "review-upload-validation@example.com",
+        },
+    )
+    submission = create_response.json()
 
+    empty_response = client.post(
+        f"/api/submissions/{submission['id']}/versions",
+        files={"file": ("empty.docx", b"", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    unsupported_response = client.post(
+        f"/api/submissions/{submission['id']}/versions",
+        files={"file": ("notes.exe", b"not a thesis", "application/octet-stream")},
+    )
+
+    assert empty_response.status_code == 422
+    assert empty_response.json()["detail"] == "Thesis draft cannot be empty."
+    assert unsupported_response.status_code == 422
+    assert "Unsupported thesis file type" in unsupported_response.json()["detail"]
+
+    detail = client.get(f"/api/submissions/{submission['id']}").json()
+    assert detail["status"] == "draft"
+    assert detail["current_version_id"] is None
+    assert detail["versions"] == []
+
+
+def test_upload_docx_creates_markdown_review_copy(client: TestClient) -> None:
     create_response = client.post(
         "/api/submissions",
         json={
@@ -153,7 +216,7 @@ def test_upload_docx_creates_markdown_review_copy(client: TestClient) -> None:
     assert upload_response.status_code == 200
     version = upload_response.json()["versions"][0]
     assert version["markdown_status"] == "converted"
-    assert version["markdown_engine"] == "docling"
+    assert version["markdown_engine"] == "python-docx"
     assert version["markdown_path"].endswith(".md")
 
     markdown_response = client.get(
@@ -351,6 +414,59 @@ def test_login_returns_role_permissions(client: TestClient) -> None:
     assert payload["landing_page"] == "supervisor"
     assert "review_queue:view" in payload["permissions"]
     assert "review_queue:decide" in payload["permissions"]
+    assert "evidence_graph:view" in payload["permissions"]
+    assert response.cookies.get("hitl_svf_session")
+
+
+def test_knowledge_graph_requires_authenticated_session(client: TestClient) -> None:
+    client.cookies.clear()
+
+    response = client.get("/api/submissions/unknown/knowledge-graph")
+
+    assert response.status_code == 401
+
+
+def test_authenticated_student_can_open_knowledge_graph(client: TestClient) -> None:
+    created = client.post(
+        "/api/submissions",
+        json={
+            "title": "Knowledge Graph Test",
+            "student_name": "Graph Student",
+            "student_email": "graph-student@example.com",
+            "supervisor_name": "Graph Supervisor",
+            "supervisor_email": "graph-supervisor@example.com",
+        },
+    ).json()
+    document_bytes = _build_sample_docx([
+        "Chapter 1",
+        "Verified evidence supports this claim (Smith, 2021).",
+        "References",
+        "Smith, J. (2021). Verified evidence. Review Journal.",
+    ])
+    client.post(
+        f"/api/submissions/{created['id']}/versions",
+        files={"file": ("graph.docx", document_bytes, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    client.post(f"/api/submissions/{created['id']}/analyze")
+    for connection in get_connection():
+        connection.execute(
+            """
+            UPDATE users
+            SET username = 'graphstudent',
+                password_hash = 'pbkdf2_sha256$260000$aGl0bC1zdmYtc3R1ZGVudC1kZW1vLXNhbHQ=$9XU0NzBw+6u+AXHnq0OIf+trTDPs62DE4Xl4DfyPT3E='
+            WHERE email = 'graph-student@example.com'
+            """
+        )
+
+    login = client.post("/api/auth/login", json={"username": "graphstudent", "password": "Student@123"})
+    response = client.get(f"/api/submissions/{created['id']}/knowledge-graph")
+
+    assert login.status_code == 200
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["submission_id"] == created["id"]
+    assert payload["node_counts"]["thesis"] == 1
+    assert payload["node_counts"]["version"] == 1
 
 
 def test_login_rejects_wrong_password(client: TestClient) -> None:
@@ -360,6 +476,152 @@ def test_login_rejects_wrong_password(client: TestClient) -> None:
     )
 
     assert response.status_code == 401
+
+
+def test_only_authenticated_admin_can_ingest_crawler_paper(client: TestClient) -> None:
+    for connection in get_connection():
+        connection.execute(
+            """
+            INSERT INTO users (id, username, name, email, role, password_hash)
+            VALUES
+              ('admin-library-user', 'admin', 'Demo Admin', 'admin@hitlsvf.edu.my', 'admin',
+               'pbkdf2_sha256$260000$aGl0bC1zdmYtYWRtaW4tZGVtby1zYWx0$RlW/OCU78r7ZEsjvo7Us4lSP6/X1ng41wcc4tLw9/x4='),
+              ('student-library-user', 'student', 'Demo Student', 'student-library@example.com', 'student',
+               'pbkdf2_sha256$260000$aGl0bC1zdmYtc3R1ZGVudC1kZW1vLXNhbHQ=$9XU0NzBw+6u+AXHnq0OIf+trTDPs62DE4Xl4DfyPT3E='),
+              ('supervisor-library-user', 'supervisor', 'Demo Supervisor', 'supervisor-library@example.com', 'supervisor',
+               'pbkdf2_sha256$260000$aGl0bC1zdmYtc3VwZXJ2aXNvci1kZW1vLXNhbHQ=$Xf6AXpFAKRsxOMLF4MLLgWtCXsYMqhdcbYzKMUuB4w4=')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO reference_crawler_papers (
+              id, doi, title, authors_json, source_db, oa_status, license, evidence_json
+            ) VALUES (
+              'crawler-library-paper', 'https://doi.org/10.1000/EXAMPLE', 'Library Paper',
+              '["A. Author"]'::jsonb, 'Crossref', 'gold', 'cc-by', '{"source": "Crossref"}'::jsonb
+            )
+            """
+        )
+
+    unauthenticated = client.post(
+        "/api/admin/research-library/ingest",
+        json={"crawler_paper_id": "crawler-library-paper"},
+    )
+    assert unauthenticated.status_code == 401
+
+    client.post("/api/auth/login", json={"username": "student", "password": "Student@123"})
+    forbidden = client.post(
+        "/api/admin/research-library/ingest",
+        json={"crawler_paper_id": "crawler-library-paper"},
+    )
+    assert forbidden.status_code == 403
+    assert client.get("/api/research-library/papers").status_code == 403
+
+    client.post("/api/auth/login", json={"username": "admin", "password": "Admin@123"})
+    ingested = client.post(
+        "/api/admin/research-library/ingest",
+        json={"crawler_paper_id": "crawler-library-paper"},
+    )
+    repeated = client.post(
+        "/api/admin/research-library/ingest",
+        json={"crawler_paper_id": "crawler-library-paper"},
+    )
+
+    assert ingested.status_code == 200
+    assert ingested.json()["normalized_doi"] == "10.1000/example"
+    assert ingested.json()["ingestion_status"] == "ready"
+    assert repeated.json()["id"] == ingested.json()["id"]
+    assert repeated.json()["source_count"] == 1
+
+    admin_catalogue = client.get("/api/research-library/papers")
+    assert admin_catalogue.status_code == 200
+    assert admin_catalogue.json()["items"][0]["title"] == "Library Paper"
+    assert "ingested_by_user_id" not in admin_catalogue.json()["items"][0]
+
+    client.post(
+        "/api/auth/login",
+        json={"username": "supervisor", "password": "Supervisor@123"},
+    )
+    supervisor_catalogue = client.get("/api/research-library/papers")
+    assert supervisor_catalogue.status_code == 200
+    assert supervisor_catalogue.json()["items"][0]["normalized_doi"] == "10.1000/example"
+
+    for connection in get_connection():
+        event = connection.execute(
+            """
+            SELECT actor_user_id FROM audit_events
+            WHERE entity_type = 'research_library_paper'
+            ORDER BY created_at DESC LIMIT 1
+            """
+        ).fetchone()
+        assert event["actor_user_id"] == "admin-library-user"
+
+
+def test_admin_ingests_local_pdf_into_project_second_brain(
+    client: TestClient,
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.parsing.markdown_converter import MarkdownConversionResult
+
+    crawler_dir = tmp_path / "crawler"
+    second_brain_dir = tmp_path / "second-brain"
+    crawler_dir.mkdir()
+    source_pdf = crawler_dir / "paper.pdf"
+    source_pdf.write_bytes(b"%PDF-1.4\nmock paper bytes\n%%EOF")
+    monkeypatch.setattr(settings, "crawler_download_dir", crawler_dir)
+    monkeypatch.setattr(settings, "second_brain_storage_dir", second_brain_dir)
+    monkeypatch.setattr(
+        "app.services.second_brain.content_ingestion.convert_to_markdown",
+        lambda *args, **kwargs: MarkdownConversionResult(
+            markdown_text="# Extracted paper\n\nEvidence text.\n",
+            source_format="pdf",
+            parser_engine="test-converter",
+            warnings=[],
+        ),
+    )
+    for connection in get_connection():
+        connection.execute(
+            """
+            INSERT INTO users (id, username, name, email, role, password_hash)
+            VALUES ('admin-content-user', 'admin', 'Demo Admin', 'admin-content@example.com', 'admin',
+              'pbkdf2_sha256$260000$aGl0bC1zdmYtYWRtaW4tZGVtby1zYWx0$RlW/OCU78r7ZEsjvo7Us4lSP6/X1ng41wcc4tLw9/x4=')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO reference_crawler_papers (
+              id, doi, title, authors_json, source_db, file_path, file_size_bytes,
+              downloaded_at, oa_status, license
+            ) VALUES (
+              'crawler-content-paper', '10.1000/content', 'Content Paper', '[]'::jsonb,
+              'Crossref', %s, %s, NOW(), 'gold', 'cc-by'
+            )
+            """,
+            (str(source_pdf), source_pdf.stat().st_size),
+        )
+
+    client.post("/api/auth/login", json={"username": "admin", "password": "Admin@123"})
+    response = client.post(
+        "/api/admin/research-library/ingest",
+        json={"crawler_paper_id": "crawler-content-paper"},
+    )
+
+    assert response.status_code == 200
+    paper = response.json()
+    content = paper["latest_content"]
+    assert content["extraction_status"] == "completed"
+    assert content["parser_engine"] == "test-converter"
+    artifact_dir = second_brain_dir / "papers" / paper["id"] / "v1"
+    assert (artifact_dir / "source.pdf").read_bytes().startswith(b"%PDF-")
+    assert (artifact_dir / "extracted.md").read_text().startswith("# Extracted paper")
+
+    markdown = client.get(
+        f"/api/admin/research-library/papers/{paper['id']}/content/{content['id']}/markdown"
+    )
+    assert markdown.status_code == 200
+    assert "Evidence text" in markdown.text
+    assert markdown.headers["x-content-type-options"] == "nosniff"
 
 
 def test_upload_missing_submission_returns_404(client: TestClient) -> None:
@@ -494,6 +756,44 @@ def test_reference_verification_uses_crossref_cache(client: TestClient, monkeypa
     assert len(second_response.json()["verifications"]) == 2
 
 
+def test_claim_analysis_aligns_verified_evidence_and_preserves_runs(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fake_crossref(monkeypatch)
+    submission_id = _create_analyzed_submission(client)
+    assert client.post(f"/api/submissions/{submission_id}/verify-references").status_code == 200
+
+    first_response = client.post(f"/api/submissions/{submission_id}/analyze-claims")
+    second_response = client.post(f"/api/submissions/{submission_id}/analyze-claims")
+
+    assert first_response.status_code == 200
+    first = first_response.json()
+    assert first["analyzer_name"] == "local-claim-evidence-analyzer"
+    assert first["claim_count"] >= 2
+    assert first["claims"][0]["evidence"][0]["citation_id"] is not None
+    assert all(
+        claim["evidence"][0]["support_status"] != "supported"
+        for claim in first["claims"]
+    )
+    assert any(
+        "no_ingested_paper_evidence" in claim["evidence"][0]["uncertainty_flags"]
+        for claim in first["claims"]
+    )
+    assert second_response.status_code == 200
+    assert second_response.json()["id"] != first["id"]
+
+    list_response = client.get(f"/api/submissions/{submission_id}/claims")
+    assert list_response.status_code == 200
+    assert len(list_response.json()["analyses"]) == 2
+
+    for connection in get_connection():
+        audit = connection.execute(
+            "SELECT details_json FROM audit_events WHERE entity_id = %s AND action = 'claims_analyzed'",
+            (first["id"],),
+        ).fetchone()
+        assert audit["details_json"]["submission_id"] == submission_id
+
+
 def test_score_low_risk_verified_references_auto_approves(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     _install_fake_crossref(monkeypatch)
     submission_id = _create_analyzed_submission(client, include_second_doi=True)
@@ -508,6 +808,22 @@ def test_score_low_risk_verified_references_auto_approves(client: TestClient, mo
     assert result["risk_assessment"]["risk_level"] == "low"
     assert result["risk_assessment"]["routing_decision"] == "auto_approved"
     assert result["review_queue_item"] is None
+
+    for connection in get_connection():
+        policy = connection.execute(
+            """
+            SELECT policy_version, decision_sample_count, original_priority, applied_priority
+            FROM learning_policy_applications
+            WHERE risk_assessment_id = %s
+            """,
+            (result["risk_assessment"]["id"],),
+        ).fetchone()
+        assert policy == {
+            "policy_version": "priority-v1",
+            "decision_sample_count": 0,
+            "original_priority": "normal",
+            "applied_priority": "normal",
+        }
 
     detail_response = client.get(f"/api/submissions/{submission_id}")
     assert detail_response.json()["status"] == "approved"
@@ -580,6 +896,12 @@ def test_review_decision_requires_comments_for_revision(client: TestClient) -> N
 
     assert response.status_code == 422
 
+    whitespace_response = client.post(
+        f"/api/review-queue/{queue_item_id}/decision",
+        json={"decision_type": "reject", "comments": "   \n  "},
+    )
+    assert whitespace_response.status_code == 422
+
 
 def test_review_decision_persists_and_audits(client: TestClient) -> None:
     submission_id = _create_review_required_submission(client)
@@ -599,6 +921,12 @@ def test_review_decision_persists_and_audits(client: TestClient) -> None:
     decision = decision_response.json()
     assert decision["decision_type"] == "revision_required"
     assert decision["comments"].startswith("The cited works")
+
+    duplicate_response = client.post(
+        f"/api/review-queue/{queue_item_id}/decision",
+        json={"decision_type": "approve", "comments": "Changed my mind"},
+    )
+    assert duplicate_response.status_code == 409
 
     queue_response = client.get("/api/review-queue")
     assert queue_response.json()["items"] == []
