@@ -165,6 +165,75 @@ export type SubmissionAnalysis = {
   analyses: ParsedDocumentDetail[]
 }
 
+export type ClaimEvidenceDetail = {
+  id: string
+  claim_id: string
+  citation_id: string | null
+  reference_id: string | null
+  alignment_score: number
+  support_status: string
+  factuality_status: string
+  verification_status: string | null
+  verification_confidence: number | null
+  explanation: string
+  evidence_json: {
+    citation_text?: string | null
+    reference_text?: string | null
+    ingested_paper_excerpts?: Array<{
+      evidence_id: string
+      paper_id: string
+      paper_title: string
+      doi: string | null
+      review_status: string
+      exact_reference_match: boolean
+      retrieval_score: number
+      excerpt: string
+    }>
+    ai_assessment?: {
+      provider: string
+      model: string
+      prompt_version: string
+      support_status: string
+      confidence: number
+      failure_mode: string
+      explanation: string
+      requires_human_review: boolean
+      evidence_ids: string[]
+    }
+  }
+  uncertainty_flags: string[]
+  created_at: string
+}
+
+export type ClaimDetail = {
+  id: string
+  claim_text: string
+  paragraph_index: number
+  sentence_index: number
+  claim_type: string
+  extraction_confidence: number
+  logical_consistency_status: string
+  argument_strength: number
+  uncertainty_flags: string[]
+  created_at: string
+  evidence: ClaimEvidenceDetail[]
+}
+
+export type ClaimAnalysisRun = {
+  id: string
+  parsed_document_id: string
+  thesis_version_id: string
+  analyzer_name: string
+  analyzer_version: string
+  status: string
+  claim_count: number
+  supported_count: number
+  review_required_count: number
+  uncertainty_flags: string[]
+  created_at: string
+  claims: ClaimDetail[]
+}
+
 export type CreateSubmissionPayload = {
   title: string
   student_name: string
@@ -176,8 +245,19 @@ export type CreateSubmissionPayload = {
 
 async function parseResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
-    const message = await response.text()
-    throw new Error(message || `Request failed with status ${response.status}`)
+    const fallback = `Request failed with status ${response.status}`
+    const responseText = await response.text()
+    let message = responseText
+    try {
+      const body = JSON.parse(responseText) as { detail?: string | Array<{ msg?: string }> }
+      const detail = Array.isArray(body.detail)
+        ? body.detail.map((item) => item.msg).filter(Boolean).join('. ')
+        : body.detail
+      if (detail) message = detail
+    } catch {
+      // Non-JSON errors remain useful as plain response text.
+    }
+    throw new Error(message || fallback)
   }
 
   return response.json() as Promise<T>
@@ -210,6 +290,17 @@ export async function uploadThesisVersion(
   })
 
   return parseResponse<SubmissionDetail>(response)
+}
+
+export async function analyzeSubmissionClaims(submissionId: string): Promise<ClaimAnalysisRun> {
+  const response = await fetch(`/api/submissions/${submissionId}/analyze-claims`, { method: 'POST' })
+  return parseResponse<ClaimAnalysisRun>(response)
+}
+
+export async function fetchSubmissionClaims(submissionId: string): Promise<ClaimAnalysisRun | null> {
+  const response = await fetch(`/api/submissions/${submissionId}/claims`)
+  const payload = await parseResponse<{ analyses: ClaimAnalysisRun[] }>(response)
+  return payload.analyses[0] ?? null
 }
 
 export async function fetchThesisVersionMarkdown(

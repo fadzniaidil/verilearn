@@ -9,6 +9,39 @@ deterministic coverage.
 import pytest
 
 from app.services.scoring import routing
+from app.services.learning.policy import evaluate_priority_policy
+
+
+def test_learning_policy_escalates_priority_without_changing_routing() -> None:
+    policy = evaluate_priority_policy(
+        "normal", {"sample_count": 3, "adverse_count": 2, "evidence_cutoff": None}
+    )
+    assert policy.applied_priority == "high"
+    assert policy.changed is True
+    assert "Routing eligibility was unchanged" in policy.explanation
+
+
+def test_learning_policy_requires_evidence_and_never_demotes() -> None:
+    insufficient = evaluate_priority_policy(
+        "normal", {"sample_count": 2, "adverse_count": 2, "evidence_cutoff": None}
+    )
+    already_high = evaluate_priority_policy(
+        "high", {"sample_count": 10, "adverse_count": 0, "evidence_cutoff": None}
+    )
+    assert insufficient.applied_priority == "normal"
+    assert already_high.applied_priority == "high"
+
+
+def test_learning_policy_never_changes_priority_for_auto_approval() -> None:
+    policy = evaluate_priority_policy(
+        "normal",
+        {"sample_count": 12, "adverse_count": 12, "evidence_cutoff": None},
+        eligible_for_human_review=False,
+    )
+
+    assert policy.applied_priority == "normal"
+    assert policy.changed is False
+    assert "not routed for human review" in policy.explanation
 
 
 # ---------------------------------------------------------------------------
@@ -155,6 +188,20 @@ def test_classify_risk_low_band_with_review_worthy_flag_forces_review() -> None:
     result = routing._classify_risk(20, confidence=0.99, uncertainty_flags=["crossref_not_found"])
     assert result["risk_level"] == "low"
     assert result["routing_decision"] == "human_review_required"
+    assert "uncertain or conflicting signals" in result["explanation"]
+
+
+@pytest.mark.parametrize("flag", ["doi_conflict", "publication_year_conflict"])
+def test_classify_risk_low_band_with_conflict_forces_review(flag: str) -> None:
+    result = routing._classify_risk(20, confidence=0.99, uncertainty_flags=[flag])
+    assert result == {
+        "risk_level": "low",
+        "priority": "normal",
+        "routing_decision": "human_review_required",
+        "explanation": (
+            "Low-risk score has uncertain or conflicting signals that require supervisor review."
+        ),
+    }
 
 
 def test_classify_risk_low_band_ignores_benign_limited_relevance_flag() -> None:
@@ -170,7 +217,7 @@ def test_review_worthy_flags_excludes_only_the_benign_flag() -> None:
 
 
 def test_calculate_rubric_flags_unverified_references() -> None:
-    parsed_document = {"citation_count": 2, "uncertainty_flags": []}
+    parsed_document = {"citation_count": 2, "status": "parsed", "uncertainty_flags": []}
     references = [
         {
             "verification_status": None,
@@ -186,6 +233,31 @@ def test_calculate_rubric_flags_unverified_references() -> None:
     assert result["total_score"] == (
         result["existence_score"] + result["credibility_score"] + result["relevance_score"] + result["accuracy_score"]
     )
+
+
+def test_calculate_rubric_uses_claim_evidence_for_relevance_and_review() -> None:
+    parsed_document = {"citation_count": 2, "status": "parsed", "uncertainty_flags": []}
+    references = [
+        {
+            "verification_status": "verified",
+            "verification_confidence": 0.95,
+            "matched_doi": "10.1/example",
+            "matched_venue": "Journal",
+            "verification_flags": [],
+        }
+    ]
+    claim_summary = {
+        "claim_count": 4,
+        "supported_count": 3,
+        "review_required_count": 1,
+        "uncertainty_flags": ["claims_require_human_review"],
+    }
+
+    result = routing._calculate_rubric(parsed_document, references, claim_summary)
+
+    assert result["relevance_score"] == 4
+    assert "claim_evidence_review_required" in result["uncertainty_flags"]
+    assert "claim-to-citation" in result["explanation"]["relevance"]
 
 
 # ---------------------------------------------------------------------------

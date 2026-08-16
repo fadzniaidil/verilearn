@@ -6,6 +6,7 @@ from pydantic import BaseModel, EmailStr, Field, field_validator, model_validato
 from app.schemas.analysis import ParsedDocumentDetail
 from app.schemas.email import rewrite_demo_email
 from app.schemas.scoring import RiskAssessmentDetail, RubricScoreDetail
+from app.schemas.claims import ClaimAnalysisRunDetail
 
 
 class ReviewQueueSummary(BaseModel):
@@ -46,6 +47,7 @@ class ReviewQueueDetail(BaseModel):
     rubric_score: RubricScoreDetail
     risk_assessment: RiskAssessmentDetail
     decisions: list[ExpertDecisionDetail]
+    claim_analysis: ClaimAnalysisRunDetail | None = None
 
 
 class ExpertDecisionCreate(BaseModel):
@@ -61,6 +63,8 @@ class ExpertDecisionCreate(BaseModel):
 
     @model_validator(mode="after")
     def require_comments_for_flagged_decisions(self) -> "ExpertDecisionCreate":
+        if self.comments is not None:
+            self.comments = self.comments.strip() or None
         if self.decision_type in {"reject", "revision_required"} and not self.comments:
             raise ValueError("Comments are required for rejection or revision required decisions.")
         return self

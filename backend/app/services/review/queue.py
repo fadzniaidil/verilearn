@@ -18,6 +18,11 @@ from app.schemas.review import (
 )
 from app.schemas.scoring import RiskAssessmentDetail, RubricScoreDetail
 from app.services.feedback import create_feedback_for_decision
+from app.services.claims import get_latest_claim_analysis
+
+
+class ReviewAlreadyDecidedError(Exception):
+    """Raised when an expert tries to replace an existing final decision."""
 
 
 def _new_id() -> str:
@@ -76,6 +81,7 @@ def get_review_queue_detail(connection: Connection, review_queue_item_id: str) -
         rubric_score=_get_rubric_score_for_risk(connection, risk_assessment_id),
         risk_assessment=_get_risk_assessment(connection, risk_assessment_id),
         decisions=_get_decisions(connection, review_queue_item_id),
+        claim_analysis=get_latest_claim_analysis(connection, parsed_document_id),
     )
 
 
@@ -84,26 +90,6 @@ def create_expert_decision(
     review_queue_item_id: str,
     payload: ExpertDecisionCreate,
 ) -> ExpertDecisionDetail:
-    queue_item = connection.execute(
-        """
-        SELECT rqi.id, rqi.submission_id, rqi.risk_assessment_id, rqi.status, ra.routing_decision
-        FROM review_queue_items rqi
-        JOIN risk_assessments ra ON ra.id = rqi.risk_assessment_id
-        WHERE rqi.id = %s
-        """,
-        (review_queue_item_id,),
-    ).fetchone()
-    if queue_item is None:
-        raise KeyError(review_queue_item_id)
-
-    supervisor_id = None
-    if payload.supervisor_email:
-        supervisor_id = _upsert_supervisor(
-            connection,
-            name=payload.supervisor_name or payload.supervisor_email,
-            email=str(payload.supervisor_email),
-        )
-
     decision_id = _new_id()
     comments = payload.comments or "Approved by supervisor review."
     submission_status = {
@@ -111,9 +97,34 @@ def create_expert_decision(
         "reject": "rejected",
         "revision_required": "revision_required",
     }[payload.decision_type]
-    overrides_routing = payload.decision_type == "approve" and queue_item["routing_decision"] == "human_review_required"
 
     with connection.transaction():
+        queue_item = connection.execute(
+            """
+            SELECT rqi.id, rqi.submission_id, rqi.risk_assessment_id, rqi.status, ra.routing_decision
+            FROM review_queue_items rqi
+            JOIN risk_assessments ra ON ra.id = rqi.risk_assessment_id
+            WHERE rqi.id = %s
+            FOR UPDATE OF rqi
+            """,
+            (review_queue_item_id,),
+        ).fetchone()
+        if queue_item is None:
+            raise KeyError(review_queue_item_id)
+        if queue_item["status"] == "decided":
+            raise ReviewAlreadyDecidedError(review_queue_item_id)
+
+        supervisor_id = None
+        if payload.supervisor_email:
+            supervisor_id = _upsert_supervisor(
+                connection,
+                name=payload.supervisor_name or payload.supervisor_email,
+                email=str(payload.supervisor_email),
+            )
+        overrides_routing = (
+            payload.decision_type == "approve"
+            and queue_item["routing_decision"] == "human_review_required"
+        )
         connection.execute(
             """
             INSERT INTO expert_decisions (

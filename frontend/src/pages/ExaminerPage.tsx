@@ -3,6 +3,8 @@ import { PageIntro } from '../components/PageIntro'
 import { ReviewDetailPanel } from '../components/ReviewDetailPanel'
 import { ReviewQueueList } from '../components/ReviewQueueList'
 import { initialDecisionForm } from '../types'
+import type { ThesisKnowledgeGraph } from '../api/secondBrain'
+import { ThesisKnowledgeGraphPanel } from '../components/second-brain/ThesisKnowledgeGraphPanel'
 
 export function ExaminerPage(props: {
   reviewQueue: ReviewQueueSummary[]
@@ -10,6 +12,9 @@ export function ExaminerPage(props: {
   isLoadingQueue: boolean
   onRefreshQueue: () => void
   onOpenReview: (itemId: string) => void
+  thesisKnowledgeGraph: ThesisKnowledgeGraph | null
+  isLoadingThesisKnowledgeGraph: boolean
+  onCloseThesisKnowledgeGraph: () => void
 }) {
   return (
     <>
@@ -28,6 +33,11 @@ export function ExaminerPage(props: {
           />
         </div>
         <div className="col-lg-8">
+          {(props.thesisKnowledgeGraph || props.isLoadingThesisKnowledgeGraph) && (
+            <div className="mb-4">
+              <ThesisKnowledgeGraphPanel graph={props.thesisKnowledgeGraph} isLoading={props.isLoadingThesisKnowledgeGraph} onClose={props.onCloseThesisKnowledgeGraph} />
+            </div>
+          )}
           <ReviewDetailPanel
             canDecide={false}
             reviewDetail={props.reviewDetail}

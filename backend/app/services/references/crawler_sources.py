@@ -1,6 +1,6 @@
 import logging
 from html.parser import HTMLParser
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote
 from xml.etree import ElementTree
 
 import httpx
@@ -22,10 +22,11 @@ class CrawlerCrossrefService:
             async with httpx.AsyncClient(timeout=settings.crawler_request_timeout_seconds) as client:
                 response = await client.get(url, headers=headers)
             if response.status_code == 404:
-                return {"status": "invalid", "message": "DOI not found in Crossref registry"}
+                return {"status": "invalid", "source_db": "Crossref", "message": "DOI not found in Crossref registry"}
             if response.status_code != 200:
                 return {
                     "status": "error",
+                    "source_db": "Crossref",
                     "message": f"Crossref server responded with status: {response.status_code}",
                 }
 
@@ -53,7 +54,7 @@ class CrawlerCrossrefService:
             }
         except Exception as exc:
             logger.error("Crossref DOI crawler failed for %s: %s", cleaned, exc)
-            return {"status": "error", "message": f"Crossref service error: {exc}"}
+            return {"status": "error", "source_db": "Crossref", "message": f"Crossref service error: {exc}"}
 
     @classmethod
     async def search_citation(cls, query: str, limit: int = 5) -> list[dict]:
@@ -113,13 +114,13 @@ class OpenAlexCrawlerService:
             async with httpx.AsyncClient(timeout=settings.crawler_request_timeout_seconds) as client:
                 response = await client.get(url, params=params, headers={"User-Agent": settings.crawler_user_agent})
             if response.status_code == 404:
-                return {"status": "invalid", "message": "DOI not found in OpenAlex"}
+                return {"status": "invalid", "source_db": "OpenAlex", "message": "DOI not found in OpenAlex"}
             if response.status_code != 200:
-                return {"status": "error", "message": f"OpenAlex server responded with status: {response.status_code}"}
+                return {"status": "error", "source_db": "OpenAlex", "message": f"OpenAlex server responded with status: {response.status_code}"}
             return _doi_result_from_openalex_work(response.json())
         except Exception as exc:
             logger.error("OpenAlex DOI crawler failed for %s: %s", cleaned, exc)
-            return {"status": "error", "message": f"OpenAlex service error: {exc}"}
+            return {"status": "error", "source_db": "OpenAlex", "message": f"OpenAlex service error: {exc}"}
 
     @classmethod
     async def search(cls, query: str, limit: int = 5) -> list[dict]:
@@ -152,13 +153,13 @@ class UnpaywallService:
             async with httpx.AsyncClient(timeout=settings.crawler_request_timeout_seconds) as client:
                 response = await client.get(url, headers={"User-Agent": settings.crawler_user_agent})
             if response.status_code == 404:
-                return {"status": "invalid", "message": "DOI not found in Unpaywall"}
+                return {"status": "invalid", "source_db": "Unpaywall", "message": "DOI not found in Unpaywall"}
             if response.status_code != 200:
-                return {"status": "error", "message": f"Unpaywall server responded with status: {response.status_code}"}
+                return {"status": "error", "source_db": "Unpaywall", "message": f"Unpaywall server responded with status: {response.status_code}"}
             return _doi_result_from_unpaywall(response.json())
         except Exception as exc:
             logger.error("Unpaywall DOI lookup failed for %s: %s", cleaned, exc)
-            return {"status": "error", "message": f"Unpaywall service error: {exc}"}
+            return {"status": "error", "source_db": "Unpaywall", "message": f"Unpaywall service error: {exc}"}
 
 
 async def prefer_full_text_pdf(paper: dict) -> dict:
@@ -214,7 +215,8 @@ class ScopusCrawlerService:
     @classmethod
     async def search(cls, query: str, limit: int = 5) -> list[dict]:
         if not settings.scopus_api_key:
-            return cls._fallback(query, limit)
+            logger.info("Scopus crawler disabled because SCOPUS_API_KEY is not configured")
+            return []
 
         url = "https://api.elsevier.com/content/search/scopus"
         headers = {
@@ -227,7 +229,8 @@ class ScopusCrawlerService:
             async with httpx.AsyncClient(timeout=settings.crawler_request_timeout_seconds) as client:
                 response = await client.get(url, headers=headers, params=params)
             if response.status_code != 200:
-                return cls._fallback(query, limit)
+                logger.warning("Scopus crawler returned HTTP %s", response.status_code)
+                return []
 
             papers = []
             for entry in response.json().get("search-results", {}).get("entry", [])[:limit]:
@@ -248,29 +251,15 @@ class ScopusCrawlerService:
             return papers
         except Exception as exc:
             logger.error("Scopus crawler failed for %r: %s", query, exc)
-            return cls._fallback(query, limit)
-
-    @staticmethod
-    def _fallback(query: str, limit: int) -> list[dict]:
-        return [
-            {
-                "source_db": "Scopus",
-                "doi": "10.1016/j.csi.2024.103789",
-                "title": f"Advancements and Methodologies in {query.title()} Paradigms",
-                "authors": ["J. R. Edwards", "M. K. Patel"],
-                "journal_conference": "Computer Standards & Interfaces",
-                "year": 2024,
-                "pdf_url": "https://doi.org/10.1016/j.csi.2024.103789",
-                "quartile_index": "Q2",
-            }
-        ][:limit]
+            return []
 
 
 class IEEECrawlerService:
     @classmethod
     async def search(cls, query: str, limit: int = 5) -> list[dict]:
         if not settings.ieee_xplore_api_key:
-            return cls._fallback(query, limit)
+            logger.info("IEEE Xplore crawler disabled because IEEE_XPLORE_API_KEY is not configured")
+            return []
 
         url = "https://ieeexploreapi.ieee.org/api/v1/search/articles"
         params = {
@@ -283,7 +272,8 @@ class IEEECrawlerService:
             async with httpx.AsyncClient(timeout=settings.crawler_request_timeout_seconds) as client:
                 response = await client.get(url, params=params, headers={"User-Agent": settings.crawler_user_agent})
             if response.status_code != 200:
-                return cls._fallback(query, limit)
+                logger.warning("IEEE Xplore crawler returned HTTP %s", response.status_code)
+                return []
 
             papers = []
             for article in response.json().get("articles", [])[:limit]:
@@ -308,22 +298,7 @@ class IEEECrawlerService:
             return papers
         except Exception as exc:
             logger.error("IEEE crawler failed for %r: %s", query, exc)
-            return cls._fallback(query, limit)
-
-    @staticmethod
-    def _fallback(query: str, limit: int) -> list[dict]:
-        return [
-            {
-                "source_db": "IEEE Xplorer",
-                "doi": "10.1109/MCOM.2024.103984",
-                "title": f"Next-Generation Frameworks for {query.title()} Paradigms",
-                "authors": ["H. L. Thompson", "G. R. Peterson"],
-                "journal_conference": "IEEE Communications Magazine",
-                "year": 2024,
-                "pdf_url": "https://doi.org/10.1109/MCOM.2024.103984",
-                "quartile_index": "Q1",
-            }
-        ][:limit]
+            return []
 
 
 class GoogleScholarCrawlerService:
@@ -331,7 +306,8 @@ class GoogleScholarCrawlerService:
     async def search(cls, query: str, limit: int = 5) -> list[dict]:
         if settings.serpapi_api_key:
             return await cls._query_serpapi(query, limit)
-        return cls._fallback(query, limit)
+        logger.info("Google Scholar crawler disabled because SERPAPI_API_KEY is not configured")
+        return []
 
     @classmethod
     async def _query_serpapi(cls, query: str, limit: int) -> list[dict]:
@@ -345,7 +321,8 @@ class GoogleScholarCrawlerService:
             async with httpx.AsyncClient(timeout=settings.crawler_request_timeout_seconds) as client:
                 response = await client.get("https://serpapi.com/search", params=params)
             if response.status_code != 200:
-                return cls._fallback(query, limit)
+                logger.warning("Google Scholar SerpAPI crawler returned HTTP %s", response.status_code)
+                return []
 
             papers = []
             for paper in response.json().get("organic_results", [])[:limit]:
@@ -367,22 +344,7 @@ class GoogleScholarCrawlerService:
             return papers
         except Exception as exc:
             logger.error("Google Scholar SerpAPI crawler failed for %r: %s", query, exc)
-            return cls._fallback(query, limit)
-
-    @staticmethod
-    def _fallback(query: str, limit: int) -> list[dict]:
-        return [
-            {
-                "source_db": "Google Scholar",
-                "doi": "",
-                "title": f"Fuzzy matching methodologies for {query.title()} analysis",
-                "authors": ["T. O'Reilly", "H. Schildt"],
-                "journal_conference": "Journal of Machine Learning Research",
-                "year": 2024,
-                "pdf_url": f"https://scholar.google.com/scholar?q={quote_plus(query)}",
-                "quartile_index": None,
-            }
-        ][:limit]
+            return []
 
 
 class PdfLinkParser(HTMLParser):
@@ -555,8 +517,18 @@ def _doi_result_from_unpaywall(payload: dict) -> dict:
 def merge_doi_results(*results: dict) -> dict:
     merged: dict = {"status": "invalid", "message": "DOI not found in configured sources", "evidence_json": {}}
     evidence: dict[str, dict] = {}
+    failed_sources: list[str] = []
     for result in results:
-        if not result or result.get("status") != "valid":
+        if not result:
+            continue
+        if result.get("status") != "valid":
+            source = str(result.get("source_db") or "unknown").lower().replace(" ", "_")
+            evidence[source] = {
+                "status": result.get("status"),
+                "message": result.get("message"),
+            }
+            if result.get("status") == "error":
+                failed_sources.append(source)
             continue
         if merged["status"] != "valid":
             merged = {**result}
@@ -582,6 +554,15 @@ def merge_doi_results(*results: dict) -> dict:
         }
     if merged.get("status") == "valid":
         merged["source_db"] = "Crossref/OpenAlex/Unpaywall"
+        merged["evidence_json"] = evidence
+    elif failed_sources:
+        merged = {
+            "status": "error",
+            "message": "DOI verification could not be completed because one or more academic sources failed. Retry later or route for human review.",
+            "source_db": "/".join(failed_sources),
+            "evidence_json": evidence,
+        }
+    else:
         merged["evidence_json"] = evidence
     return merged
 

@@ -1,6 +1,8 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import '../../bootstrap/assets/css/material-dashboard.css'
+// index.css is the whole design system — see its header for the direction.
+// The Material Dashboard bootstrap sheet it replaced lived outside frontend/,
+// which broke container builds and blocked its own image assets in dev.
 import './index.css'
 import App from './App.tsx'
 

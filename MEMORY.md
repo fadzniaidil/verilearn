@@ -2,6 +2,23 @@
 
 ## Stable Project Context
 
+Optional external AI claim-evidence assessment requires both
+`AI_CLAIM_ANALYSIS_ENABLED=true` and `OPENAI_API_KEY`. The deterministic analyzer remains
+the fallback. Only bounded claim/citation/reference metadata is transmitted; disagreements
+and low-confidence outputs route to supervisor review. Provider, model, and prompt version
+are stored in the existing claim evidence JSON.
+
+AI provider settings are managed by admins through `/api/admin/ai-settings`. Stored API keys
+are encrypted with PostgreSQL `pgcrypto` and require `AI_SETTINGS_ENCRYPTION_KEY`; keys are
+never returned to the UI. Supported providers are OpenAI, Anthropic Claude, and Ollama
+Cloud. Ollama Cloud defaults to `https://ollama.com` and `gpt-oss:120b`, authenticates with
+a bearer key, and uses the native structured chat API.
+
+AI hallucination analysis is ingestion-first: retrieve bounded excerpts from non-rejected,
+successfully extracted research-library papers; call AI only for grounded claims; require the
+model to cite supplied evidence IDs; and treat missing evidence as unverified/human-review,
+not as proof of hallucination.
+
 The repository is for HITL-SVF: an AI hallucination vs student inattention detection framework with an AI-assisted reference verification and human-in-the-loop review.
 
 The project plan lives at `docs/project-plan.md` and is currently the main source of truth.
@@ -75,7 +92,7 @@ Defer:
 
 - Multi-source verification beyond Crossref.
 - Standalone reference-discovery routes, runtime source settings, and PDF download indexing were removed on 2026-06-08.
-- Full claim-evidence analysis.
+- Advanced semantic/model-based claim-evidence analysis (the deterministic MVP is implemented).
 - Advanced inattention pattern detection.
 - Model retraining loop.
 - Deep analytics dashboard.
@@ -148,6 +165,7 @@ Planned endpoints:
 - `users` now has unique `username` and `password_hash`; passwords are stored with PBKDF2-SHA256 hashes.
 - Raw passwords must not be stored in the database. Demo passwords are documented in logs/UI for local workflow testing only.
 - Frontend navigation is permission-gated with Bootstrap / Material Dashboard styling from `bootstrap/`.
+- Application navigation is database-backed through `navigation_items` and `/api/navigation/items`; stored page keys may only select implemented React pages, never executable code.
 - Role pages currently include Student, Supervisor, Admin, Examiner, and Coordinator views.
 - The auth implementation is a demo workflow profile layer for development, not production identity management.
 - Students must have at least one active supervisor assignment before creating a submission.
@@ -155,11 +173,18 @@ Planned endpoints:
 - Admins can assign students to supervisors with `POST /api/admin/student-supervisor-assignments`.
 - Student-supervisor relationships are stored in `student_supervisor_assignments`.
 - Thesis version uploads now create Markdown review artifacts stored on `thesis_versions` as `markdown_path`, `markdown_status`, `markdown_engine`, `markdown_warnings`, and `markdown_error`.
+- Thesis uploads accept DOCX, PDF, TXT, and Markdown with a configurable 50 MB default limit; empty/unsupported/oversized files are rejected before a version is recorded, and per-submission locking protects version allocation.
 - Students can review uploaded work through the generated Markdown copy; the original upload remains the audit source.
 - Existing versions can generate Markdown on demand with `POST /api/submissions/{submission_id}/versions/{version_id}/markdown`.
 - Markdown review conversion now uses Docling for supported document formats such as PDF and DOCX; OpenDataLoader and `pypdf` were removed from the Markdown review pipeline on 2026-06-05.
 - Docling PDF Markdown conversion is forced to CPU because the local environment hit CUDA `no kernel image is available for execution on the device` errors during PDF conversion.
-- Future plan: integrate a second-brain / Karpathy-style LLM wiki over Markdown artifacts, review decisions, and reference metadata for improved retrieval and explanation while preserving HITL authority.
+- A first read-only Evidence Workspace now derives a submission-scoped claim → citation → reference → verification graph from PostgreSQL; PostgreSQL remains authoritative and no external vault is imported.
+- The Evidence Workspace is assignment-filtered by supervisor path ID but is not production-secure until backend authentication derives the caller identity from a validated session/token.
+- The project-native second brain lives in `backend/app/services/second_brain/` and `frontend/src/components/second-brain/`; it derives thesis/version/claim/citation/reference/verification graphs from PostgreSQL and imports no external vault content.
+- `GET /api/submissions/{id}/knowledge-graph` validates a signed HttpOnly session and permits student-own, supervisor-assigned, or examiner-routed access. Coordinators/admins remain excluded from thesis-level graphs pending an explicit policy.
+- Admin crawler ingestion uses `research_library_papers`, `research_library_sources`, and `research_library_reference_links` from migration 020. It is authenticated, idempotent, provenance-preserving, and exact-normalized-DOI-only; it does not yet extract full-text claims or concepts.
+- Migration 022 and `services/second_brain/content_ingestion.py` copy validated local crawler PDFs into `backend/storage/second-brain/papers/<paper>/v<version>/`, produce `extracted.md` with Docling, and store immutable checksum/parser/status provenance in `research_library_content_versions`.
+- `GET /api/research-library/papers` is the safe admin/supervisor catalogue. It exposes bibliographic and ingestion status only, never storage paths, extracted text, admin actor IDs, or other students' thesis details.
 - Milestone 3 citation extraction still uses `python-docx` for DOCX parsing, while Markdown review-copy conversion uses Docling.
 - Parsed document runs are stored against thesis versions and are not overwritten by later analysis.
 - Parser uncertainty is explicit through flags such as `unsupported_document_format`, `bibliography_not_detected`, `no_citations_detected`, and `docx_parse_error`.
@@ -174,7 +199,7 @@ Planned endpoints:
 - `/api/v1/crawl/search` defaults `full_text_only` to true and enriches DOI/abstract links into open-access PDF URLs where possible.
 - Milestone 5 stores `rubric_scores`, `risk_assessments`, and `review_queue_items`.
 - `POST /api/submissions/{id}/score` scores the latest parsed document and routes the submission.
-- Relevance scoring is currently a limited MVP proxy based on citation/reference coverage and carries `limited_relevance_analysis` so future sessions remember this is not claim-evidence analysis.
+- Claim analysis is implemented through immutable `claim_analysis_runs`, `claims`, and `claim_evidence_results`; relevance uses it when available and otherwise retains the limited citation/reference coverage proxy.
 - Low risk plus high confidence can set a submission to `approved`; medium/high risk or low-confidence/uncertain/conflicting cases set `review_required` and create a queue item.
 - Milestone 6 adds supervisor review queue endpoints and `expert_decisions`.
 - Expert decisions support `approve`, `reject`, and `revision_required`; comments are required for reject/revision.
@@ -186,6 +211,7 @@ Planned endpoints:
 - Milestone 8 adds `GET /api/supervisors/{id}/dashboard`.
 - Supervisor dashboard is a derived read model from stored submissions, risk assessments, review queue items, expert decisions, and student feedback; no analytics table was added.
 - Dashboard exposes workload counts, risk trends, decision outcomes, confidence by decision outcome, repeated issue patterns, and an expert feedback dataset without student names.
+- Learning policy `priority-v1` uses at least 3 supervisor decisions and a 2/3 reject-or-revision rate to promote only existing human-review cases to high priority; every application is stored in `learning_policy_applications`, and auto-approval eligibility is immutable under learning.
 
 ## Important Product Constraints
 
@@ -206,3 +232,6 @@ Planned endpoints:
 - What confidence threshold should trigger HITL review.
 - Which institutional academic database APIs are actually available.
 - How expert overrides should influence future scoring or model improvement.
+# Repository research-paper corpus
+
+The admin/supervisor Research papers page reads the 132 supplied Markdown papers from `backend/second_brain_seed/paper_md`. Keep this immutable seed outside `backend/storage`, because Docker mounts a named volume over `/app/storage`. Markdown must remain read-only and rendered as escaped text unless a strictly sanitized renderer is introduced.

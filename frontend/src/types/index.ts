@@ -12,6 +12,8 @@ export type PageKey =
   | 'admin'
   | 'examiner'
   | 'coordinator'
+  | 'menu-management'
+  | 'research-papers'
 
 export type FormState = {
   title: string

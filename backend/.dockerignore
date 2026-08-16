@@ -1,0 +1,15 @@
+# Keep the build context small and avoid baking host state into the image.
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Uploaded thesis files and crawler downloads: runtime data, never image content.
+storage/
+
+.env
+.env.*
+Dockerfile
+.dockerignore
+.DS_Store

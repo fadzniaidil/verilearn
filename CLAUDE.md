@@ -2,9 +2,23 @@
 
 Guidance for Claude Code when working in this repository.
 
+Read `ARCHITECTURE.md` first. It describes the system **as built** — which layer
+lives in which file, which routes and tables exist, which modules are deferred,
+and the known gaps. Start there before changing code.
+
 `AGENTS.md` and `docs/project-plan.md` remain the source of truth for product
 scope and domain rules. This file summarizes them and adds the local workflow
 commands. If the two ever disagree, follow `AGENTS.md`.
+
+Document roles:
+
+| File | Answers |
+| --- | --- |
+| `ARCHITECTURE.md` | What exists today, and where. |
+| `docs/project-plan.md` | What we intend to build, and why. |
+| `docs/development-plan.md` | Milestones, service boundaries, quality bars. |
+| `docs/database-plan.md` | Schema model, constraints, migration rules. |
+| `AGENTS.md` | Rules that govern all work. |
 
 ## Project Mission
 
@@ -19,10 +33,18 @@ human review.
 
 ## Repository Shape
 
+- `ARCHITECTURE.md`: the as-built system map.
 - `docs/`: project documentation and planning.
 - `backend/`: FastAPI backend (Python 3.12, raw SQL, PostgreSQL).
+  - `app/api/routes/`, `app/services/`, `app/schemas/`, `app/db/migrations/`
 - `frontend/`: React + Vite + Tailwind CSS (Node.js 26 target).
+  - `src/pages/`, `src/components/`, `src/api/`, `src/hooks/`, `src/types/`
+- `.agents/SOULS/`: role identities for focused work; `.agents/SKILLS/`: stack guides.
 - `.logs/`: dated, insert-only change logs.
+
+The repository is past scaffolding. All seven layers have working code except
+claim-evidence analysis (2.2), which is deliberately deferred. Match existing
+patterns rather than introducing new ones.
 
 ## Commands
 
@@ -108,6 +130,11 @@ User, Student, Supervisor, Submission, ThesisVersion, ParsedDocument, Citation,
 Reference, ReferenceVerification, Claim, ClaimEvidenceResult, RubricScore,
 RiskAssessment, ReviewQueueItem, ExpertDecision, StudentFeedback, AuditEvent.
 
+Table names differ from these domain terms in two places — the database has
+`document_references` (not `references`) and `crossref_lookup_cache` (not
+`reference_lookup_cache`). Use the real table names in SQL. `claims` and
+`claim_evidence_results` do not exist yet.
+
 ## Rubric and Routing
 
 Score range 0-20: Existence 0-5, Credibility 0-5, Relevance 0-5, Accuracy 0-5.
@@ -127,19 +154,24 @@ Routing rules:
 - Any conflict between verification, model, or rubric signals: route to
   supervisor review.
 
-## API Direction
+## Implemented API
 
-- `POST /api/submissions`
-- `POST /api/submissions/{id}/versions`
-- `GET /api/submissions/{id}`
-- `POST /api/submissions/{id}/analyze`
-- `GET /api/submissions/{id}/analysis`
-- `POST /api/submissions/{id}/verify-references`
-- `GET /api/review-queue`
-- `GET /api/review-queue/{id}`
-- `POST /api/review-queue/{id}/decision`
-- `GET /api/students/{id}/feedback`
-- `GET /api/supervisors/{id}/dashboard`
+All routes are mounted under `/api`. Interactive docs: `/api/docs`.
+
+| Area | Routes |
+| --- | --- |
+| Health | `GET /api/health` |
+| Auth | `POST /api/auth/login` |
+| Admin | `POST /api/admin/student-supervisor-assignments` |
+| Submissions | `POST /api/submissions`, `GET /api/submissions/{id}`, `POST /api/submissions/{id}/versions`, `GET|POST /api/submissions/{id}/versions/{version_id}/markdown` |
+| Analysis | `POST /api/submissions/{id}/analyze`, `GET /api/submissions/{id}/analysis`, `POST /api/submissions/{id}/verify-references`, `POST /api/submissions/{id}/score` |
+| Crawler | `POST /api/v1/crawl/search`, `GET /api/v1/crawl/doi`, `POST /api/v1/crawl/download` |
+| Review | `GET /api/review-queue`, `GET /api/review-queue/{id}`, `POST /api/review-queue/{id}/decision` |
+| Students | `GET /api/students/{id}/feedback`, `GET /api/students/{id}/submissions`, `GET /api/students/{id}/supervisors` |
+| Supervisors | `GET /api/supervisors/{id}/dashboard`, `GET /api/supervisors/{id}/submissions` |
+
+Do not change existing request/response shapes without saying so explicitly —
+the frontend consumes them through `frontend/src/api/`.
 
 ## Engineering Guidance
 
@@ -176,3 +208,6 @@ Routing rules:
 - Each log entry should summarize changed files, what changed, verification
   performed, and remaining risks or notes.
 - When you change `AGENTS.md`, update this file to match.
+- When you add a route, table, service module, or page — or when a deferred
+  module becomes real — update `ARCHITECTURE.md` in the same change. A stale
+  architecture map is worse than none.
