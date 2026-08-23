@@ -1,6 +1,6 @@
-# HITL-SVF Souls
+# VERILEARN Souls
 
-This directory defines project-specific souls for HITL-SVF. Each soul is a focused working identity for future agents or contributors. Use them as role guides when planning, implementing, reviewing, or testing the project.
+This directory defines project-specific souls for VERILEARN. Each soul is a focused working identity for future agents or contributors. Use them as role guides when planning, implementing, reviewing, or testing the project.
 
 Project source of truth:
 
@@ -27,4 +27,4 @@ Chosen stack:
 
 ## Collaboration Rule
 
-All souls must preserve the core HITL-SVF rule: AI may classify risk and recommend action, but medium-risk, high-risk, low-confidence, or conflicting cases must be routed to human review.
+All souls must preserve the core VERILEARN rule: AI may classify risk and recommend action, but medium-risk, high-risk, low-confidence, or conflicting cases must be routed to human review.

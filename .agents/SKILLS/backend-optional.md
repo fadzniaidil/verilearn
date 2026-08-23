@@ -15,7 +15,7 @@
 - General Python API and data-processing backend work.
 - Microservice architecture only if the backend outgrows a single FastAPI service.
 
-## HITL-SVF Guidance
+## VERILEARN Guidance
 
 Start with a single modular FastAPI backend for the MVP. Do not split into microservices early.
 

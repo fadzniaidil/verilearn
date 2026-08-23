@@ -20,7 +20,7 @@
 - Visual hierarchy and information density.
 - Polished frontend layouts that avoid generic boilerplate.
 
-## HITL-SVF Frontend Guidance
+## VERILEARN Frontend Guidance
 
 - The app is an academic review tool, so prioritize clarity, trust, and auditability.
 - Avoid landing-page styling for workflow screens.

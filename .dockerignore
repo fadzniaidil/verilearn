@@ -29,7 +29,7 @@ backend/storage/
 !.env.example
 
 # Docs and logs are not needed to build an image.
-.logs/
+.agents/MEMORY/logs/
 docs/
 
 .DS_Store
