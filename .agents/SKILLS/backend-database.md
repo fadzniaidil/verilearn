@@ -20,7 +20,7 @@
 - Database branching and migration workflow if Neon is selected.
 - Migration safety and audit-friendly persistence.
 
-## HITL-SVF Data Guidance
+## VERILEARN Data Guidance
 
 Core entities to support:
 

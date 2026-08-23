@@ -22,14 +22,29 @@ Document roles:
 
 ## Project Mission
 
-HITL-SVF is a Human-in-the-Loop Student Verification Framework for detecting AI
-hallucinations and student inattention in FYP thesis drafts or AI-assisted
+VERILEARN (AI Learning Cycle) is a human-in-the-loop student verification
+framework for detecting AI hallucinations and student inattention in FYP thesis drafts or AI-assisted
 academic writing.
 
 It combines automated reference and claim analysis with supervisor review.
 Never design the product as a fully autonomous academic judgement system.
 Medium-risk, high-risk, low-confidence, or conflicting cases must be routed to
 human review.
+
+## The VERILEARN AI Learning Cycle
+
+The product narrative is a six-stage loop (`docs/verilearn-ai-learning-cycle.jpeg`):
+
+1. **Student Submission** - upload draft, attach references, complete the AI-use checklist.
+2. **AI Verification** - check citation patterns, detect evidence risks, generate feedback prompts.
+3. **Reference Crawler and Verification** - verify source existence, check DOI/database records, assess reliability.
+4. **Risk Routing** - high risk to supervisor review, medium risk to guided verification, low risk to student revision.
+5. **Human (Supervisor) Review** - review flagged cases, validate evidence quality, guide revision decisions.
+6. **Student Reflection and Revision** - review feedback, revise claims and sources, resubmit.
+
+Stage 6 re-enters stage 1: a revision is a new version, never an overwrite. The
+stages map onto the seven implementation layers below - stages are what the user
+does, layers are where the code lives.
 
 ## Repository Shape
 
@@ -40,7 +55,7 @@ human review.
 - `frontend/`: React + Vite + Tailwind CSS (Node.js 26 target).
   - `src/pages/`, `src/components/`, `src/api/`, `src/hooks/`, `src/types/`
 - `.agents/SOULS/`: role identities for focused work; `.agents/SKILLS/`: stack guides.
-- `.logs/`: dated, insert-only change logs.
+- `.agents/MEMORY/logs/`: dated, insert-only change logs.
 
 The repository is past scaffolding. All seven layers have working code except
 claim-evidence analysis (2.2), which is deliberately deferred. Match existing
@@ -66,7 +81,7 @@ npm run build
 npm run lint
 ```
 
-Default local database: `postgresql://root@localhost:5432/hitl_svf` (override
+Default local database: `postgresql://root@localhost:5432/verilearn` (override
 with `DATABASE_URL`). Health check: `GET /api/health`.
 
 Docling-based PDF/DOCX Markdown conversion is optional
@@ -202,7 +217,7 @@ the frontend consumes them through `frontend/src/api/`.
 - Update `docs/project-plan.md` when scope, route names, data models, or major
   sequencing change.
 - Keep `MEMORY.md` updated with stable decisions future sessions should know.
-- For any project change, add a dated log file in `.logs/` named
+- For any project change, add a dated log file in `.agents/MEMORY/logs/` named
   `<YYYY-MM-DD>_<changes>.md`. Logs are insert-only — add a new file rather than
   editing old entries.
 - Each log entry should summarize changed files, what changed, verification

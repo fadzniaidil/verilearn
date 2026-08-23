@@ -27,7 +27,7 @@
 - HTTP status code correctness.
 - Authentication and authorization patterns when the MVP requires them.
 
-## HITL-SVF Backend Guidance
+## VERILEARN Backend Guidance
 
 - Build the backend inside `backend/`.
 - Use Python 3.12.
