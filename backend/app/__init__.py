@@ -1,2 +1,2 @@
-"""HITL-SVF backend package."""
+"""VERILEARN backend package."""
 

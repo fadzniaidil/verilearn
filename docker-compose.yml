@@ -1,12 +1,14 @@
-# HITL-SVF local stack: PostgreSQL + FastAPI backend + React frontend.
+# VERILEARN local stack: PostgreSQL + FastAPI backend + React frontend.
 #
 #   docker compose up --build                  # dev: hot reload on both tiers
 #   docker compose --profile prod up --build   # prod-style: built SPA behind nginx
 #
-# Copy .env.example to .env first if you want to set optional crawler API keys.
+# Copy .env.example to .env and set POSTGRES_PASSWORD before the first run —
+# it has no default on purpose, so no credential is committed to this repo.
+# Everything else in .env.example is optional and defaults below.
 # The backend applies migrations itself on startup (app.main lifespan).
 
-name: hitl-svf
+name: verilearn
 
 services:
   db:
@@ -14,15 +16,16 @@ services:
     environment:
       # `root` matches the project's documented default DSN.
       POSTGRES_USER: ${POSTGRES_USER:-root}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hitl_svf_local}
-      POSTGRES_DB: ${POSTGRES_DB:-hitl_svf}
+      # Required, no default: see the .env note at the top of this file.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: ${POSTGRES_DB:-verilearn}
     ports:
       - "${DB_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
       # Backend waits on this, so it never races an unready database.
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-root} -d ${POSTGRES_DB:-hitl_svf}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-root} -d ${POSTGRES_DB:-verilearn}"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -34,10 +37,13 @@ services:
       context: ./backend
       target: dev
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-root}:${POSTGRES_PASSWORD:-hitl_svf_local}@db:5432/${POSTGRES_DB:-hitl_svf}
+      # Password comes from PGPASSWORD, not the DSN: an inline user:pass@host is
+      # both a scanner finding and a leak risk in process listings and logs.
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-root}@db:5432/${POSTGRES_DB:-verilearn}
       # Separate database for the integration suite, so `docker compose exec
       # backend pytest` never touches development data.
-      TEST_DATABASE_URL: postgresql://${POSTGRES_USER:-root}:${POSTGRES_PASSWORD:-hitl_svf_local}@db:5432/${POSTGRES_DB:-hitl_svf}_test
+      TEST_DATABASE_URL: postgresql://${POSTGRES_USER:-root}@db:5432/${POSTGRES_DB:-verilearn}_test
       # Browser origin of the frontend, for CORS.
       CORS_ORIGINS: '["http://localhost:5173","http://localhost:8080"]'
       UPLOAD_DIR: /app/storage/uploads

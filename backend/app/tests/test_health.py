@@ -10,5 +10,5 @@ def test_health_endpoint_returns_ok() -> None:
     assert response.status_code == 200
     assert response.json() == {
         "status": "ok",
-        "service": "hitl-svf-backend",
+        "service": "verilearn-backend",
     }

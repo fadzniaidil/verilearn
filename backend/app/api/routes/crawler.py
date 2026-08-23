@@ -27,7 +27,7 @@ from app.services.references.crawler_sources import (
 )
 from app.services.references.pdf_downloader import PDFDownloader
 
-logger = logging.getLogger("hitl_svf.api.crawler")
+logger = logging.getLogger("verilearn.api.crawler")
 router = APIRouter(prefix="/v1/crawl", tags=["crawlers"])
 
 

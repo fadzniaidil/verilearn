@@ -1,4 +1,4 @@
-# HITL-SVF Second-Brain Paper Storage
+# VERILEARN Second-Brain Paper Storage
 
 Actual crawler papers ingested by an authenticated admin are stored here at runtime:
 

@@ -18,7 +18,7 @@ async def post_login(
     try:
         session = login(connection, payload)
         response.set_cookie(
-            key="hitl_svf_session",
+            key="verilearn_session",
             value=create_session_token(session.user),
             max_age=settings.session_max_age_seconds,
             httponly=True,

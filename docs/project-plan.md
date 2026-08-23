@@ -1,21 +1,46 @@
-# HITL-SVF Project Plan
+# VERILEARN Project Plan
 
 ## Project Overview
 
-Full framework title: **HITL-SVF: AI Hallucination vs Student Inattention Detection Framework with AI Reference Crawler and Human-in-the-Loop Verification**.
+Full framework title: **VERILEARN (AI Learning Cycle): AI Hallucination vs Student Inattention Detection Framework with AI Reference Crawler and Human-in-the-Loop Verification**.
 
 Framework purpose: ensure academic integrity by detecting AI hallucinations and student inattention in thesis writing through a hybrid AI-human approach with automated reference verification.
 
-HITL-SVF is an AI hallucination and student inattention detection framework for reviewing FYP thesis drafts or AI-assisted academic writing. The system combines automated citation and claim verification with human-in-the-loop supervisor review. Its goal is to protect academic integrity by detecting fake citations, weak evidence, unsupported claims, semantic inconsistencies, and behavioral patterns that suggest careless or inattentive writing.
+VERILEARN is an AI hallucination and student inattention detection framework for reviewing FYP thesis drafts or AI-assisted academic writing. The system combines automated citation and claim verification with human-in-the-loop supervisor review. Its goal is to protect academic integrity by detecting fake citations, weak evidence, unsupported claims, semantic inconsistencies, and behavioral patterns that suggest careless or inattentive writing.
 
 The framework must separate two different failure modes rather than treating every problem as one:
 
 - AI hallucination: fabricated or non-existent sources, invented metadata, and unsupported factual claims.
 - Student inattention: careless citation behavior, repeated formatting or metadata mistakes, and issues left unrevised across versions.
 
-Reference architecture diagram: `docs/WhatsApp Image 2026-05-02 at 9.08.35 PM (1).jpeg`.
+Reference architecture diagram: `docs/verilearn-architecture-layers.jpeg`.
+AI Learning Cycle diagram: `docs/verilearn-ai-learning-cycle.jpeg`.
 
-The framework is organized into seven layers:
+## The VERILEARN AI Learning Cycle
+
+VERILEARN is presented to its users as a six-stage loop, not as a pipeline that
+ends in a verdict. Every submission travels the loop, and a revision re-enters
+it at stage 1. Diagram: `docs/verilearn-ai-learning-cycle.jpeg`.
+
+| # | Stage | What happens | Backed by layer |
+| --- | --- | --- | --- |
+| 1 | Student Submission | Upload draft, attach references, complete the AI-use checklist. | 1. Input Layer |
+| 2 | AI Verification | Check citation patterns, detect evidence risks, generate feedback prompts. | 2.1-2.3 AI Detection and Analysis |
+| 3 | Reference Crawler and Verification | Verify source existence, check DOI and database records, assess source reliability. | 2.4 AI Reference Crawler |
+| 4 | Risk Routing | High risk to supervisor review, medium risk to guided verification, low risk to student revision. | 3. Rubric Scoring + 4. Decision Routing |
+| 5 | Human (Supervisor) Review | Review flagged cases, validate evidence quality, guide revision decisions. | 5. Human-in-the-Loop Layer |
+| 6 | Student Reflection and Revision | Review feedback, revise claims and sources, submit an improved draft. | 7. Feedback and Learning Layer |
+
+The centre of the cycle is the feedback loop: stage 6 feeds a new version back
+into stage 1, and the decisions recorded at stage 5 tune what stages 2-4 flag
+next time. Layer 6 (Data Management and Storage) is the substrate the whole
+loop writes to, which is why it does not appear as a stage of its own.
+
+The cycle is the product narrative; the seven layers below remain the technical
+model. Neither replaces the other - a stage names what the user is doing, a
+layer names where the code lives.
+
+The framework is organized into seven implementation layers:
 
 1. Input Layer
 2. AI Detection and Analysis Layer

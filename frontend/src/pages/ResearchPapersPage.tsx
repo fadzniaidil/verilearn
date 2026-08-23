@@ -28,7 +28,7 @@ export function ResearchPapersPage(props: {
       <PageIntro
         eyebrow="Project second brain"
         title="Ingested research papers"
-        copy="Browse every Markdown paper imported into HITL-SVF's research collection. Content is read-only and does not constitute final academic judgement."
+        copy="Browse every Markdown paper imported into VERILEARN's research collection. Content is read-only and does not constitute final academic judgement."
       />
       <div className="card">
         <div className="card-header card-heading d-flex flex-wrap justify-content-between align-items-center gap-3">

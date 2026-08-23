@@ -151,7 +151,7 @@ def _markdown_document(
 
     markdown_text = (
         f"# {_escape_markdown_line(title)}\n\n"
-        f"> Converted from `{source_format}` for HITL-SVF review. "
+        f"> Converted from `{source_format}` for VERILEARN review. "
         f"Parser engine: `{parser_engine}`. "
         "This Markdown artifact is a readable review copy; the original upload remains the audit source.\n\n"
         f"{body.strip() or '_No readable text was extracted._'}"

@@ -8,7 +8,7 @@ import httpx
 from app.core.config import settings
 from app.services.references.crossref import normalize_doi
 
-logger = logging.getLogger("hitl_svf.reference_crawler")
+logger = logging.getLogger("verilearn.reference_crawler")
 
 
 class CrawlerCrossrefService:
