@@ -19,7 +19,7 @@
 - Building flexible component APIs without boolean prop sprawl.
 - Applying compound components, render props, and context patterns when they genuinely simplify the UI.
 
-## HITL-SVF Frontend Guidance
+## VERILEARN Frontend Guidance
 
 - Keep student upload and feedback flows simple.
 - Keep supervisor review flows dense, scan-friendly, and easy to act on.

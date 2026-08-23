@@ -2,9 +2,9 @@
 
 ## Project Mission
 
-HITL-SVF is a Human-in-the-Loop Student Verification Framework for detecting AI hallucinations and student inattention in FYP thesis drafts or AI-assisted academic writing.
+VERILEARN (AI Learning Cycle) is a human-in-the-loop student verification framework for detecting AI hallucinations and student inattention in FYP thesis drafts or AI-assisted academic writing.
 
-Full framework title: **HITL-SVF: AI Hallucination vs Student Inattention Detection Framework with AI Reference Crawler and Human-in-the-Loop Verification**. Architecture diagram: `docs/WhatsApp Image 2026-05-02 at 9.08.35 PM (1).jpeg`.
+Full framework title: **VERILEARN (AI Learning Cycle): AI Hallucination vs Student Inattention Detection Framework with AI Reference Crawler and Human-in-the-Loop Verification**. Layered architecture diagram: `docs/verilearn-architecture-layers.jpeg`. AI Learning Cycle diagram: `docs/verilearn-ai-learning-cycle.jpeg`.
 
 The system should combine automated reference and claim analysis with supervisor review. Never design the product as a fully autonomous academic judgement system. Medium-risk, high-risk, low-confidence, or conflicting cases must be routed to human review.
 
@@ -13,6 +13,21 @@ Keep the two failure modes distinct: AI hallucination (fabricated sources, inven
 Primary source of truth for intent: `docs/project-plan.md`.
 Primary source of truth for what currently exists: `ARCHITECTURE.md`.
 
+## The VERILEARN AI Learning Cycle
+
+The product narrative is a six-stage loop (`docs/verilearn-ai-learning-cycle.jpeg`):
+
+1. **Student Submission** - upload draft, attach references, complete the AI-use checklist.
+2. **AI Verification** - check citation patterns, detect evidence risks, generate feedback prompts.
+3. **Reference Crawler and Verification** - verify source existence, check DOI/database records, assess reliability.
+4. **Risk Routing** - high risk to supervisor review, medium risk to guided verification, low risk to student revision.
+5. **Human (Supervisor) Review** - review flagged cases, validate evidence quality, guide revision decisions.
+6. **Student Reflection and Revision** - review feedback, revise claims and sources, resubmit.
+
+Stage 6 re-enters stage 1: a revision is a new version, never an overwrite. The
+stages map onto the seven implementation layers below - stages are what the user
+does, layers are where the code lives.
+
 ## Current Repository Shape
 
 - `ARCHITECTURE.md`: as-built system map — layers, routes, tables, deferred modules, known gaps.
@@ -20,7 +35,7 @@ Primary source of truth for what currently exists: `ARCHITECTURE.md`.
 - `backend/`: FastAPI backend (`app/api/routes/`, `app/services/`, `app/schemas/`, `app/db/migrations/`).
 - `frontend/`: React.js + Vite + Tailwind CSS (`src/pages/`, `src/components/`, `src/api/`, `src/hooks/`, `src/types/`).
 - `.agents/SOULS/`: focused working identities. `.agents/SKILLS/`: stack-specific guides.
-- `.logs/`: dated, insert-only change logs.
+- `.agents/MEMORY/logs/`: dated, insert-only change logs.
 
 The repo is past scaffolding. All seven layers have working code except claim-evidence analysis (2.2), which is deliberately deferred. Prefer simple, explicit architecture, and follow the patterns already established rather than introducing new ones. Read `ARCHITECTURE.md` before changing code.
 
@@ -172,6 +187,6 @@ Do not change existing request/response shapes without saying so explicitly; the
 - Keep `CLAUDE.md` in step with this file.
 - Add implementation-specific docs when framework choices are made.
 - Keep `MEMORY.md` updated with stable decisions that future sessions should remember.
-- For any project change, create a dated log file in `.logs/` named `<YYYY-MM-DD>_<changes>.md`.
+- For any project change, create a dated log file in `.agents/MEMORY/logs/` named `<YYYY-MM-DD>_<changes>.md`.
 - Logs are insert-only: add a new log file for new changes instead of editing old log entries.
 - Each log entry should summarize changed files, what changed, verification performed, and any remaining risks or notes.

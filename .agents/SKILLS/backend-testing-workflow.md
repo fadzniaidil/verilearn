@@ -36,7 +36,7 @@
 - Raw SQL query behavior and parameterization.
 - API response models and status codes.
 
-## HITL-SVF Verification Rule
+## VERILEARN Verification Rule
 
 Backend work is not complete until the relevant tests or manual checks prove:
 

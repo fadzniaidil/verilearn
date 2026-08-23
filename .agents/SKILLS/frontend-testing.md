@@ -18,7 +18,7 @@
 - Stable selectors and test isolation.
 - Verification before marking frontend work complete.
 
-## Critical HITL-SVF Test Flows
+## Critical VERILEARN Test Flows
 
 - Student can upload a thesis draft.
 - Student can see analysis status.

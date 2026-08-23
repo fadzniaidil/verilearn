@@ -16,7 +16,7 @@
 - Accessible base components.
 - Consistent forms, dialogs, tables, tabs, badges, buttons, and menus.
 
-## HITL-SVF Frontend Guidance
+## VERILEARN Frontend Guidance
 
 Use shadcn/ui components when they speed up reliable workflow implementation:
 
