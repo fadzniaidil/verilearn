@@ -1,7 +1,7 @@
 [project]
-name = "hitl-svf-backend"
+name = "verilearn-backend"
 version = "0.1.0"
-description = "FastAPI backend for HITL-SVF."
+description = "FastAPI backend for VERILEARN."
 requires-python = ">=3.12"
 dependencies = [
   "email-validator>=2.3.0",

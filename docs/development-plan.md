@@ -1,12 +1,12 @@
-# HITL-SVF Development Plan
+# VERILEARN Development Plan
 
 ## Purpose
 
-This development plan turns the project plan into an implementation guide. It defines the stack, architecture direction, milestone order, quality checks, and improvement path needed to build HITL-SVF into a working human-in-the-loop thesis verification system.
+This development plan turns the project plan into an implementation guide. It defines the stack, architecture direction, milestone order, quality checks, and improvement path needed to build VERILEARN into a working human-in-the-loop thesis verification system.
 
 Primary source: `docs/project-plan.md`.
 
-Architecture reference: `docs/WhatsApp Image 2026-05-02 at 9.08.35 PM (1).jpeg`. The diagram names module 2.4 the **AI Reference Crawler Module (Automated Reference Verification)** and layer 3 the **Rubric Scoring Engine (AI Pre-Scoring)**. Development work should keep those names and the diagram's flow separation: primary data flow, external API call, auto-approval, risk escalation, revision, and feedback/learning loop.
+Architecture reference: `docs/verilearn-architecture-layers.jpeg`. The diagram names module 2.4 the **AI Reference Crawler Module (Automated Reference Verification)** and layer 3 the **Rubric Scoring Engine (AI Pre-Scoring)**. Development work should keep those names and the diagram's flow separation: primary data flow, external API call, auto-approval, risk escalation, revision, and feedback/learning loop.
 
 ## Development Goals
 
