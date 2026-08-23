@@ -19,7 +19,15 @@ successfully extracted research-library papers; call AI only for grounded claims
 model to cite supplied evidence IDs; and treat missing evidence as unverified/human-review,
 not as proof of hallucination.
 
-The repository is for HITL-SVF: an AI hallucination vs student inattention detection framework with an AI-assisted reference verification and human-in-the-loop review.
+The project was renamed from HITL-SVF to **VERILEARN (AI Learning Cycle)** on 2026-08-24.
+The rename went all the way down: Postgres database `hitl_svf` -> `verilearn`, docker compose
+project `hitl-svf` -> `verilearn`, session cookie `hitl_svf_session` -> `verilearn_session`,
+logger prefix `hitl_svf.` -> `verilearn.`, backend package `hitl-svf-backend` ->
+`verilearn-backend`, demo accounts `@hitlsvf.edu.my` -> `@verilearn.edu.my` (migration
+`026_verilearn_demo_email_domains.sql`). Old `@hitl-svf.test` sign-in aliases still resolve.
+Pre-rename database data lives in the old `hitl_svf` database, which is left untouched.
+
+The repository is for VERILEARN: an AI hallucination vs student inattention detection framework with an AI-assisted reference verification and human-in-the-loop review. The product narrative is the six-stage AI Learning Cycle (`docs/verilearn-ai-learning-cycle.jpeg`); the seven implementation layers (`docs/verilearn-architecture-layers.jpeg`) remain the technical model.
 
 The project plan lives at `docs/project-plan.md` and is currently the main source of truth.
 
@@ -46,7 +54,7 @@ Backend:
 - FastAPI
 - Target runtime: Python 3.12
 - Persistence style: raw SQL, not SQLAlchemy or another ORM
-- Default local database: PostgreSQL at `postgresql://root@localhost:5432/hitl_svf`
+- Default local database: PostgreSQL at `postgresql://root@localhost:5432/verilearn`
 - Docling document conversion is an optional backend extra named `document-conversion`; keep default installs able to run without it on Intel macOS.
 
 Local environment observed on 2026-06-02:
@@ -56,7 +64,7 @@ Local environment observed on 2026-06-02:
 
 ## Product Intent
 
-HITL-SVF helps review FYP thesis drafts or AI-assisted academic writing. It detects fake citations, weak or unsupported claims, semantic inconsistency, and careless citation behavior. It should help supervisors make better decisions, not replace them.
+VERILEARN helps review FYP thesis drafts or AI-assisted academic writing. It detects fake citations, weak or unsupported claims, semantic inconsistency, and careless citation behavior. It should help supervisors make better decisions, not replace them.
 
 The academic integrity principle is important: the AI can classify risk and recommend action, but medium-risk, high-risk, conflicting, or low-confidence cases must go to a human expert.
 
@@ -222,7 +230,7 @@ Planned endpoints:
 - Cache Crossref/DOI verification results where possible.
 - External academic APIs may have limits, so start with Crossref / DOI.
 - Protect student data and avoid unnecessary external sharing of full thesis content.
-- Every project change should be logged in `.logs/<YYYY-MM-DD>_<changes>.md` with changed files, summary, verification, and notes.
+- Every project change should be logged in `.agents/MEMORY/logs/<YYYY-MM-DD>_<changes>.md` with changed files, summary, verification, and notes.
 - Logs are insert-only: create a new log file for new changes instead of editing previous log files.
 
 ## Open Decisions

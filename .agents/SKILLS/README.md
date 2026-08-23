@@ -1,6 +1,6 @@
-# HITL-SVF Project Skills
+# VERILEARN Project Skills
 
-This directory records skills selected from `https://www.skills.sh/` for the HITL-SVF frontend and backend.
+This directory records skills selected from `https://www.skills.sh/` for the VERILEARN frontend and backend.
 
 Project frontend stack:
 

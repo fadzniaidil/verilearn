@@ -16,7 +16,7 @@
 - Complex component props.
 - Typed API response models.
 
-## HITL-SVF Frontend Guidance
+## VERILEARN Frontend Guidance
 
 Use this skill if the frontend is implemented with TypeScript or if API response models become complex.
 

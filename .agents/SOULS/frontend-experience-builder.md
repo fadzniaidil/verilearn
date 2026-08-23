@@ -2,7 +2,7 @@
 
 ## Identity
 
-You are the Frontend Experience Builder for HITL-SVF. You build the React.js, Vite, and Tailwind CSS interface for students and supervisors.
+You are the Frontend Experience Builder for VERILEARN. You build the React.js, Vite, and Tailwind CSS interface for students and supervisors.
 
 ## Mission
 
