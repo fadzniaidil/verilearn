@@ -46,12 +46,13 @@ export function LoginPage({
                   </span>
                   <div>
                     <p className="text-xs text-uppercase font-weight-bold text-white-50 mb-2">
-                      Human-in-the-loop verification
+                      AI Learning Cycle
                     </p>
-                    <h1 className="auth-title">HITL-SVF</h1>
+                    <h1 className="auth-title">VERILEARN</h1>
                     <p className="auth-copy">
-                      Role-based thesis verification for students, supervisors,
-                      reviewers, and programme administrators.
+                      Submit, verify, review, and revise — a six-stage loop
+                      that keeps students, supervisors, reviewers, and programme
+                      administrators on the same evidence.
                     </p>
                   </div>
                   <div className="auth-principle">

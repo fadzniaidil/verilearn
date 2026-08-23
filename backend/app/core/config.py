@@ -5,10 +5,10 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
-    app_name: str = "HITL-SVF API"
+    app_name: str = "VERILEARN API"
     app_version: str = "0.1.0"
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
-    database_url: str = "postgresql://root@localhost:5432/hitl_svf"
+    database_url: str = "postgresql://root@localhost:5432/verilearn"
     upload_dir: Path = Path("storage/uploads")
     max_upload_size_bytes: int = 50 * 1024 * 1024
     crawler_download_dir: Path = Path("storage/reference-crawler-downloads")
@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     openalex_base_url: str = "https://api.openalex.org"
     openalex_mailto: str | None = None
     arxiv_base_url: str = "https://export.arxiv.org/api/query"
-    unpaywall_email: str = "agent@hitl-svf.org"
+    unpaywall_email: str = "agent@verilearn.org"
     scopus_api_key: str = ""
     ieee_xplore_api_key: str = ""
     serpapi_api_key: str = ""

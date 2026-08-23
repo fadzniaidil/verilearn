@@ -1,6 +1,6 @@
-# HITL-SVF Frontend
+# VERILEARN Frontend
 
-React 19, TypeScript, Vite, and Tailwind CSS frontend for the HITL-SVF review workflow.
+React 19, TypeScript, Vite, and Tailwind CSS frontend for the VERILEARN review workflow.
 
 ## Requirements
 

@@ -1,4 +1,4 @@
-# HITL-SVF backend — FastAPI on Python 3.12 (matches .python-version).
+# VERILEARN backend — FastAPI on Python 3.12 (matches .python-version).
 #
 # Targets:
 #   dev  — dev dependencies + uvicorn --reload, source bind-mounted by compose

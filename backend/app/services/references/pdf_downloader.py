@@ -9,7 +9,7 @@ import httpx
 from app.core.config import settings
 from app.services.references.crawler_sources import PdfLinkParser, UnpaywallService, arxiv_abs_to_pdf_url
 
-logger = logging.getLogger("hitl_svf.reference_pdf_downloader")
+logger = logging.getLogger("verilearn.reference_pdf_downloader")
 
 
 class PDFDownloader:

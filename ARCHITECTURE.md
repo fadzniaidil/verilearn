@@ -1,14 +1,32 @@
-# HITL-SVF Architecture
+# VERILEARN Architecture
 
-**HITL-SVF: AI Hallucination vs Student Inattention Detection Framework with AI Reference Crawler and Human-in-the-Loop Verification**
+**VERILEARN (AI Learning Cycle): AI Hallucination vs Student Inattention Detection Framework with AI Reference Crawler and Human-in-the-Loop Verification**
 
 This document describes the system **as built**. `docs/project-plan.md` describes what is
 intended; this file describes what exists in the repository today, with the concrete files,
 routes, and tables that implement each layer.
 
-Diagram: `docs/WhatsApp Image 2026-05-02 at 9.08.35 PM (1).jpeg`.
+Layer diagram: `docs/verilearn-architecture-layers.jpeg`.
+AI Learning Cycle diagram: `docs/verilearn-ai-learning-cycle.jpeg`.
 
 When the two disagree, this file is wrong and should be corrected — the code is the truth.
+
+## Cycle-to-Layer Map
+
+The six user-facing stages of the VERILEARN AI Learning Cycle map onto the
+implementation layers documented below:
+
+| Cycle stage | Implemented by |
+| --- | --- |
+| 1. Student Submission | Layer 1 — submission and version routes, upload storage. |
+| 2. AI Verification | Layer 2.1–2.3 — parsing, citation extraction, claim analysis (2.2 deferred). |
+| 3. Reference Crawler and Verification | Layer 2.4 — Crossref/OpenAlex/arXiv crawler and verification cache. |
+| 4. Risk Routing | Layers 3 and 4 — rubric scoring engine and decision routing. |
+| 5. Human (Supervisor) Review | Layer 5 — review queue, expert decisions, audit events. |
+| 6. Student Reflection and Revision | Layer 7 — student feedback, revision resubmission as a new version. |
+
+Layer 6 (Data Management and Storage) underlies every stage rather than being a
+stage of its own.
 
 ## Framework Purpose
 
@@ -340,7 +358,7 @@ frontend/src/
 ```
 
 The application shell includes a responsive collapsible sidebar, top navbar, branded
-HITL-SVF logo, main content region, and footer. Sidebar records are loaded from
+VERILEARN logo, main content region, and footer. Sidebar records are loaded from
 `navigation_items` through `GET /api/navigation/items`; the browser URL is synchronized
 with each stored route. Admins manage labels, paths, page keys, roles, permissions, order,
 and visibility at `/admin/menus` through `POST/PUT /api/navigation/items`. Page keys remain
@@ -379,7 +397,7 @@ npm install && npm run dev
 npm run build && npm run lint
 ```
 
-Default DB: `postgresql://root@localhost:5432/hitl_svf` (override `DATABASE_URL`).
+Default DB: `postgresql://root@localhost:5432/verilearn` (override `DATABASE_URL`).
 API docs: `/api/docs`. Health: `GET /api/health`.
 
 ## Docker
@@ -414,7 +432,7 @@ Two things worth knowing before editing the Docker setup:
 Ports, database credentials, and crawler keys are all overridable via `.env` — see
 `.env.example`. Named volumes hold Postgres data and backend storage (uploads and crawler
 downloads), so both survive rebuilds. Integration tests inside the container use a separate
-`hitl_svf_test` database via `TEST_DATABASE_URL`.
+`verilearn_test` database via `TEST_DATABASE_URL`.
 
 ## Known Gaps
 

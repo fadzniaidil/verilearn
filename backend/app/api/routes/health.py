@@ -7,5 +7,5 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health", response_model=HealthResponse)
 async def get_health() -> HealthResponse:
-    return HealthResponse(status="ok", service="hitl-svf-backend")
+    return HealthResponse(status="ok", service="verilearn-backend")
 

@@ -1,8 +1,8 @@
-# HITL-SVF Database Plan
+# VERILEARN Database Plan
 
 ## Purpose
 
-This database plan defines the data model, storage rules, migration approach, and query guidance for HITL-SVF. It supports the MVP described in `docs/project-plan.md` and `docs/development-plan.md`.
+This database plan defines the data model, storage rules, migration approach, and query guidance for VERILEARN. It supports the MVP described in `docs/project-plan.md` and `docs/development-plan.md`.
 
 The backend uses FastAPI with raw SQL. Do not use SQLAlchemy or another ORM unless the project decision changes.
 

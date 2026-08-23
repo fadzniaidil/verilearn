@@ -1,4 +1,4 @@
-# HITL-SVF frontend — React + Vite + Tailwind on Node.js 26 (matches .nvmrc).
+# VERILEARN frontend — React + Vite + Tailwind on Node.js 26 (matches .nvmrc).
 #
 # Targets:
 #   dev  — Vite dev server with HMR, source bind-mounted by compose
