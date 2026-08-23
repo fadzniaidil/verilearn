@@ -142,7 +142,7 @@ Examples:
 
 ### 9. Keep Student Language Reassuring
 
-Because HITL-SVF supports academic review, avoid wording that makes the AI sound like the final authority.
+Because VERILEARN supports academic review, avoid wording that makes the AI sound like the final authority.
 
 Recommended wording:
 

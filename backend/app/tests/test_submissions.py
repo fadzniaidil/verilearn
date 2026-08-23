@@ -15,7 +15,7 @@ from app.services.references.crossref import CrossrefLookup, CrossrefWork
 # Integration tests need a real PostgreSQL. The default targets a local server;
 # in Docker the database is the `db` service, so allow an override rather than
 # hardcoding a host that only exists outside a container.
-TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "postgresql://root@localhost:5432/hitl_svf_test")
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "postgresql://root@localhost:5432/verilearn_test")
 
 
 @pytest.fixture()
@@ -374,16 +374,16 @@ def test_submission_rewrites_reserved_demo_email_domains(client: TestClient) -> 
         json={
             "title": "Reserved Demo Domain Compatibility",
             "student_name": "Demo Student",
-            "student_email": "student@hitl-svf.test",
+            "student_email": "student@verilearn.test",
             "supervisor_name": "Demo Supervisor",
-            "supervisor_email": "supervisor@hitl-svf.test",
+            "supervisor_email": "supervisor@verilearn.test",
         },
     )
 
     assert response.status_code == 201
     submission = response.json()
-    assert submission["student_email"] == "student@hitlsvf.edu.my"
-    assert submission["supervisor_email"] == "supervisor@hitlsvf.edu.my"
+    assert submission["student_email"] == "student@verilearn.edu.my"
+    assert submission["supervisor_email"] == "supervisor@verilearn.edu.my"
 
 
 def test_login_returns_role_permissions(client: TestClient) -> None:
@@ -395,7 +395,7 @@ def test_login_returns_role_permissions(client: TestClient) -> None:
               'test-supervisor-user',
               'supervisor',
               'Demo Supervisor',
-              'supervisor@hitlsvf.edu.my',
+              'supervisor@verilearn.edu.my',
               'supervisor',
               'pbkdf2_sha256$260000$aGl0bC1zdmYtc3VwZXJ2aXNvci1kZW1vLXNhbHQ=$Xf6AXpFAKRsxOMLF4MLLgWtCXsYMqhdcbYzKMUuB4w4='
             )
@@ -415,7 +415,7 @@ def test_login_returns_role_permissions(client: TestClient) -> None:
     assert "review_queue:view" in payload["permissions"]
     assert "review_queue:decide" in payload["permissions"]
     assert "evidence_graph:view" in payload["permissions"]
-    assert response.cookies.get("hitl_svf_session")
+    assert response.cookies.get("verilearn_session")
 
 
 def test_knowledge_graph_requires_authenticated_session(client: TestClient) -> None:
@@ -484,7 +484,7 @@ def test_only_authenticated_admin_can_ingest_crawler_paper(client: TestClient) -
             """
             INSERT INTO users (id, username, name, email, role, password_hash)
             VALUES
-              ('admin-library-user', 'admin', 'Demo Admin', 'admin@hitlsvf.edu.my', 'admin',
+              ('admin-library-user', 'admin', 'Demo Admin', 'admin@verilearn.edu.my', 'admin',
                'pbkdf2_sha256$260000$aGl0bC1zdmYtYWRtaW4tZGVtby1zYWx0$RlW/OCU78r7ZEsjvo7Us4lSP6/X1ng41wcc4tLw9/x4='),
               ('student-library-user', 'student', 'Demo Student', 'student-library@example.com', 'student',
                'pbkdf2_sha256$260000$aGl0bC1zdmYtc3R1ZGVudC1kZW1vLXNhbHQ=$9XU0NzBw+6u+AXHnq0OIf+trTDPs62DE4Xl4DfyPT3E='),
@@ -1240,7 +1240,7 @@ class _FakeCrossrefClient:
         if "thesis" in compact.lower():
             items = [
                 {
-                    "DOI": "10.9999/hitl-svf.thesis.2026",
+                    "DOI": "10.9999/verilearn.thesis.2026",
                     "title": ["Human-in-the-loop student verification thesis"],
                     "author": [{"family": "Aina", "given": "Student"}],
                     "container-title": ["Institutional Repository"],
@@ -1293,7 +1293,7 @@ class _FakeCrossrefClient:
         if work_type == "dissertation":
             items = [
                 {
-                    "DOI": "10.9999/hitl-svf.thesis.2026",
+                    "DOI": "10.9999/verilearn.thesis.2026",
                     "title": ["Human-in-the-loop student verification thesis"],
                     "author": [{"family": "Aina", "given": "Student"}],
                     "container-title": ["Institutional Repository"],

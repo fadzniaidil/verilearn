@@ -17,6 +17,8 @@ dist/
 # Environment
 .env
 .env.*
+# ...but the template must be committed: it documents the required variables.
+!.env.example
 
 # OS/editor
 .DS_Store

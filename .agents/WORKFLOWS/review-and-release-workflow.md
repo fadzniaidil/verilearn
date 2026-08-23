@@ -14,6 +14,10 @@
 
 ## Running the stack
 
+First run only: copy `.env.example` to `.env` and set `POSTGRES_PASSWORD`. It has
+no default on purpose, so no database credential is committed to this repository,
+and `docker compose up` fails without it.
+
 ```bash
 docker compose up --build
 ```

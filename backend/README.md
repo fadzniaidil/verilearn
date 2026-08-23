@@ -1,6 +1,6 @@
-# HITL-SVF Backend
+# VERILEARN Backend
 
-FastAPI backend for HITL-SVF.
+FastAPI backend for VERILEARN.
 
 ## Run Locally
 
@@ -20,14 +20,14 @@ uv sync --extra document-conversion
 Default local PostgreSQL database:
 
 ```text
-postgresql://root@localhost:5432/hitl_svf
+postgresql://root@localhost:5432/verilearn
 ```
 
-The migration runner creates the `hitl_svf` database when the configured
+The migration runner creates the `verilearn` database when the configured
 PostgreSQL role can connect to the maintenance database:
 
 ```bash
-DATABASE_URL=postgresql://root@localhost:5432/hitl_svf uv run python -m app.db.migrate
+DATABASE_URL=postgresql://root@localhost:5432/verilearn uv run python -m app.db.migrate
 ```
 
 Override `DATABASE_URL` when using a different local role, password, port, or

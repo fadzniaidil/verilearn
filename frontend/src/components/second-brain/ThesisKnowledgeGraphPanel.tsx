@@ -91,7 +91,7 @@ export function ThesisKnowledgeGraphPanel(props: {
     <section className="card" aria-labelledby="second-brain-heading">
       <div className="card-header card-heading d-flex justify-content-between align-items-start gap-3">
         <div>
-          <p className="text-xs text-uppercase text-secondary mb-1">HITL-SVF second brain</p>
+          <p className="text-xs text-uppercase text-secondary mb-1">VERILEARN second brain</p>
           <h2 className="h5 mb-1" id="second-brain-heading">{props.graph.title}</h2>
           <p className="text-sm text-secondary mb-0">Thesis → version → claims → citations → references → verification</p>
         </div>

@@ -7,7 +7,7 @@ from app.services.auth import verify_session_token
 
 
 def get_current_user(
-    session_token: str | None = Cookie(default=None, alias="hitl_svf_session"),
+    session_token: str | None = Cookie(default=None, alias="verilearn_session"),
     connection: Connection = Depends(get_connection),
 ) -> AuthUser:
     if not session_token:
