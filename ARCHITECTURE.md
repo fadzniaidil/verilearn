@@ -349,13 +349,39 @@ frontend/src/
   App.tsx          session state, API handlers, shell, markdown modal
   pages/           Login, Dashboard, Student, Supervisor, Admin, Examiner, Coordinator
   components/      PageHeader, EmptyState, StatTile, RiskBadge, WorkflowSteps,
-                   VerificationEvidenceSummary, ReviewQueueList,
+                   Modal, FlowRail, VerificationEvidenceSummary, ReviewQueueList,
                    ReviewDetailPanel, SupervisorDashboardPanel,
                    EvidenceWorkspacePanel, second-brain/ThesisKnowledgeGraphPanel
-  components/student/  page-scoped student workflow panels
+  components/student/  SubmissionsTable, SubmissionTimeline, NewSubmissionModal,
+                   CurrentSubmissionCard, StudentDetailsPanel,
+                   StudentFeedbackPanel, SubmissionStatusSummary,
+                   AssignedSupervisorPanel
   api/             typed fetch wrappers per backend domain
   hooks/  types/  constants/  lib/
 ```
+
+### Student submission ledger and cycle state
+
+`lib/submissionFlow.ts` derives a submission's position in the AI Learning Cycle. It
+stores nothing: stage comes from `submissions.status`, the revision count from the
+`thesis_versions` ledger (`versions - 1`), and the review-round count from
+`student_feedback` rows for that submission. There is deliberately no `stage` or
+`revision_count` column — a second copy of that truth would drift from the records the
+audit trail is built on.
+
+- `buildSubmissionFlows()` returns one `SubmissionFlow` per submission: stage, version
+  and revision counts, review rounds, next action, and a merged timeline of student
+  uploads and supervisor decisions in the order they happened.
+- `StudentPage` renders that as a table (one row per thesis), a four-step rail for the
+  selected submission, and a revision history. Creating a submission happens in
+  `NewSubmissionModal`, not inline on the page.
+- `FlowRail` is shared: the supervisor's assigned-submission list draws the same rail and
+  the same revision count, so both roles describe a draft's position with one vocabulary.
+  Feedback is a per-student query and is not loaded on the supervisor screen, so the
+  supervisor's rail reports stage and revisions only.
+
+`GET /api/students/{id}/feedback` is loaded once at student sign-in — it returns every
+submission's feedback, which is what populates the per-row review-round counts.
 
 The application shell includes a responsive collapsible sidebar, top navbar, branded
 VERILEARN logo, main content region, and footer. Sidebar records are loaded from
@@ -369,8 +395,11 @@ Rules: workflow screens over marketing pages; supervisor views dense and scan-fr
 every screen shows loading, empty, error, and success states; **uncertainty is displayed,
 never hidden**; the flagged citation sits beside its verification evidence.
 
-`index.css` is a 642-line Bootstrap/Material-style sheet, not Tailwind utilities — a known
-inconsistency, not a pattern to copy.
+`index.css` carries the "Verification Ledger" design system: tokens plus the legacy
+Bootstrap-style class vocabulary that older markup still uses. New components use Tailwind
+utilities against the CSS variables (`var(--surface)`, `var(--line)`, `var(--signal)`), as
+in `PageHeader`, `StatTile`, `SubmissionsTable`. The remaining `btn`/`card`/`row g-*`
+classes are the older layer, not a pattern to copy.
 
 ## Cross-Cutting Rules
 

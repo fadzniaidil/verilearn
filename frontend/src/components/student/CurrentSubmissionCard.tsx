@@ -1,19 +1,33 @@
-import type { FormEvent } from 'react'
-
-import type { ClaimAnalysisRun, ParsedDocumentDetail, ScoringResult, SubmissionDetail } from '../../api/submissions'
+import type {
+  ClaimAnalysisRun,
+  ParsedDocumentDetail,
+  ScoringResult,
+  SubmissionDetail,
+} from '../../api/submissions'
 import { formatBytes } from '../../lib/format'
-import type { FormState } from '../../types'
+import type { SubmissionFlow } from '../../lib/submissionFlow'
 
+const primaryButton =
+  'mb-0 rounded-[var(--r-sm)] border border-[var(--ink-800)] bg-[var(--ink-800)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[0.8125rem] font-semibold text-[var(--text-inverse)] transition-opacity duration-[var(--dur)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40'
+
+const secondaryButton =
+  'mb-0 rounded-[var(--r-sm)] border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[0.8125rem] font-semibold text-[var(--text-2)] transition-colors duration-[var(--dur)] hover:border-[var(--line-strong)] hover:text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-40'
+
+/**
+ * The work surface for one selected submission. Creating a submission moved to
+ * a modal, so this card only ever has one job: show what the next step in the
+ * cycle is and give the single control that performs it. Every other control
+ * stays available but secondary — a student who wants to re-run analysis can,
+ * without having to guess which button is the one they were meant to press.
+ */
 export function CurrentSubmissionCard(props: {
-  form: FormState
-  setForm: (form: FormState) => void
-  submission: SubmissionDetail | null
+  flow: SubmissionFlow
+  submission: SubmissionDetail
   selectedFile: File | null
   setSelectedFile: (file: File | null) => void
   latestAnalysis: ParsedDocumentDetail | null
   claimAnalysis: ClaimAnalysisRun | null
   scoringResult: ScoringResult | null
-  isCreating: boolean
   isUploading: boolean
   isAnalyzing: boolean
   isVerifying: boolean
@@ -22,7 +36,6 @@ export function CurrentSubmissionCard(props: {
   canAnalyze: boolean
   canVerify: boolean
   canScore: boolean
-  onCreateSubmission: (event: FormEvent<HTMLFormElement>) => void
   onUpload: () => void
   onAnalyze: () => void
   onRefreshAnalysis: () => void
@@ -30,229 +43,110 @@ export function CurrentSubmissionCard(props: {
   onAnalyzeClaims: () => void
   onScoreAndRoute: () => void
 }) {
-  const {
-    form,
-    setForm,
-    submission,
-    selectedFile,
-    setSelectedFile,
-    latestAnalysis,
-    claimAnalysis,
-    scoringResult,
-  } = props
-  const latestVersion = submission?.versions.at(-1) ?? null
-  const actionTitle = !submission
-    ? 'Create your submission'
-    : !latestVersion
-      ? 'Upload the first thesis version'
-      : !latestAnalysis
-        ? 'Run the thesis analysis'
-        : !scoringResult
-          ? 'Verify references and route'
-          : 'Check supervisor feedback'
-  const actionCopy = !submission
-    ? 'Start by entering the thesis details. A supervisor assignment is required before the backend accepts the submission.'
-    : !latestVersion
-      ? 'Attach the latest thesis draft so this submission has an auditable version record.'
-      : !latestAnalysis
-        ? 'Parse the uploaded thesis to extract citations, references, and review evidence.'
-        : !scoringResult
-          ? 'Run reference verification first, then score and route the submission for review where needed.'
-          : 'Automated checks are recorded. Feedback appears after supervisor review when the submission is routed.'
+  const { flow, submission, selectedFile, setSelectedFile, latestAnalysis, claimAnalysis, scoringResult } =
+    props
+  const latestVersion = submission.versions.at(-1) ?? null
+  const isResubmission = flow.stage === 'revision' || flow.versionCount > 0
 
   return (
-    <div className="card student-action-card">
-      <div className="card-header card-heading d-flex align-items-start justify-content-between gap-3">
-        <div>
-          <p className="text-uppercase text-xs font-weight-bold text-secondary mb-1">
-            Current submission
+    <section className="rounded-[var(--r-md)] border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-1)]">
+      <header className="border-b border-[var(--line)] px-5 py-4">
+        <p className="font-[family-name:var(--font-mono)] text-[0.6875rem] uppercase tracking-[0.14em] text-[var(--text-3)]">
+          Next step
+        </p>
+        <h3 className="mt-1 font-[family-name:var(--font-ui)] text-[1.0625rem] font-semibold tracking-tight text-[var(--text)]">
+          {flow.nextAction}
+        </h3>
+        <p className="mt-1 max-w-[70ch] text-[0.875rem] leading-relaxed text-[var(--text-2)]">
+          {flow.definition.meaning}.{' '}
+          {flow.stage === 'review'
+            ? 'Nothing you upload now changes this round — wait for the decision.'
+            : 'Uploading a file always creates a new version; earlier versions and their analyses are kept.'}
+        </p>
+      </header>
+
+      <div className="px-5 py-5">
+        <div className="rounded-[var(--r-sm)] border border-dashed border-[var(--line-strong)] bg-[var(--surface-sunken)] px-4 py-4">
+          <label
+            className="block font-[family-name:var(--font-ui)] text-[0.8125rem] font-semibold text-[var(--text)]"
+            htmlFor="thesis-file-input"
+          >
+            {isResubmission ? `Upload version ${flow.versionCount + 1}` : 'Upload the first draft'}
+          </label>
+          <input
+            id="thesis-file-input"
+            type="file"
+            accept=".docx,.pdf,.txt,.md"
+            disabled={props.isUploading}
+            className="mt-2 w-full rounded-[var(--r-sm)] border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-[0.875rem] text-[var(--text-2)] file:mr-3 file:rounded-[var(--r-sm)] file:border-0 file:bg-[var(--ink-800)] file:px-3 file:py-1.5 file:font-[family-name:var(--font-ui)] file:text-[0.8125rem] file:font-semibold file:text-[var(--text-inverse)]"
+            onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)}
+          />
+          <p className="mt-2 font-[family-name:var(--font-mono)] text-[0.6875rem] text-[var(--text-3)]">
+            {selectedFile
+              ? `${selectedFile.name} · ${formatBytes(selectedFile.size)}`
+              : 'DOCX, PDF, TXT or Markdown · max 50 MB'}
           </p>
-          <h2 className="h5 mb-0">{actionTitle}</h2>
         </div>
-        {submission && <span className="badge bg-gradient-info">{submission.status}</span>}
-      </div>
-      <div className="card-body pt-2">
-        <p className="text-sm text-secondary">{actionCopy}</p>
-        {!submission ? (
-          <form onSubmit={props.onCreateSubmission}>
-            <div className="row g-3">
-              <div className="col-12">
-                <label className="form-label" htmlFor="submission-title">
-                  Thesis title
-                </label>
-                <input
-                  id="submission-title"
-                  required
-                  className="form-control"
-                  value={form.title}
-                  onChange={(event) => setForm({ ...form, title: event.target.value })}
-                />
-              </div>
-              <div className="col-md-6">
-                <label className="form-label" htmlFor="submission-student-name">
-                  Student name
-                </label>
-                <input
-                  id="submission-student-name"
-                  required
-                  className="form-control"
-                  value={form.student_name}
-                  onChange={(event) => setForm({ ...form, student_name: event.target.value })}
-                />
-              </div>
-              <div className="col-md-6">
-                <label className="form-label" htmlFor="submission-student-email">
-                  Student email
-                </label>
-                <input
-                  id="submission-student-email"
-                  required
-                  type="email"
-                  className="form-control"
-                  value={form.student_email}
-                  onChange={(event) => setForm({ ...form, student_email: event.target.value })}
-                />
-              </div>
-              <div className="col-md-4">
-                <label className="form-label" htmlFor="submission-programme">
-                  Programme
-                </label>
-                <input
-                  id="submission-programme"
-                  className="form-control"
-                  value={form.programme}
-                  onChange={(event) => setForm({ ...form, programme: event.target.value })}
-                />
-              </div>
-              <div className="col-md-4">
-                <label className="form-label" htmlFor="submission-supervisor-name">
-                  Supervisor name
-                </label>
-                <input
-                  id="submission-supervisor-name"
-                  className="form-control"
-                  value={form.supervisor_name}
-                  onChange={(event) => setForm({ ...form, supervisor_name: event.target.value })}
-                />
-              </div>
-              <div className="col-md-4">
-                <label className="form-label" htmlFor="submission-supervisor-email">
-                  Supervisor email
-                </label>
-                <input
-                  id="submission-supervisor-email"
-                  type="email"
-                  className="form-control"
-                  value={form.supervisor_email}
-                  onChange={(event) =>
-                    setForm({ ...form, supervisor_email: event.target.value })
-                  }
-                />
-              </div>
-            </div>
-            <button className="btn bg-gradient-dark mt-4 mb-0" disabled={props.isCreating}>
-              {props.isCreating ? 'Creating...' : 'Create submission'}
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={primaryButton}
+            disabled={!props.canUpload}
+            onClick={props.onUpload}
+          >
+            {props.isUploading
+              ? 'Uploading…'
+              : isResubmission
+                ? `Submit version ${flow.versionCount + 1}`
+                : 'Submit version 1'}
+          </button>
+          {latestVersion && (
+            <button
+              type="button"
+              className={latestAnalysis ? secondaryButton : primaryButton}
+              disabled={!props.canAnalyze}
+              onClick={props.onAnalyze}
+            >
+              {props.isAnalyzing ? 'Analyzing…' : latestAnalysis ? 'Re-run analysis' : 'Run analysis'}
             </button>
-          </form>
-        ) : (
-          <>
-            <div className="upload-zone">
-              <label className="form-label" htmlFor="thesis-file-input">
-                Thesis draft file
-              </label>
-              <input
-                id="thesis-file-input"
-                type="file"
-                accept=".docx,.pdf,.txt,.md"
-                className="form-control"
-                disabled={props.isUploading}
-                onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)}
-              />
-              {selectedFile ? (
-                <p className="text-sm text-secondary mt-2 mb-0">
-                  {selectedFile.name} ({formatBytes(selectedFile.size)})
-                </p>
-              ) : (
-                <p className="text-xs text-secondary mt-2 mb-0">
-                  Accepted formats: DOCX, PDF, TXT, or Markdown. Maximum size: 50 MB.
-                </p>
-              )}
-            </div>
-            <div className="d-flex flex-wrap gap-2">
-              {!latestVersion && (
-                <button
-                  className="btn bg-gradient-dark mb-0"
-                  type="button"
-                  disabled={!props.canUpload}
-                  onClick={props.onUpload}
-                >
-                  {props.isUploading ? 'Uploading...' : 'Upload version'}
-                </button>
-              )}
-              {latestVersion && !latestAnalysis && (
-                <button
-                  className="btn bg-gradient-dark mb-0"
-                  type="button"
-                  disabled={!props.canAnalyze}
-                  onClick={props.onAnalyze}
-                >
-                  {props.isAnalyzing ? 'Analyzing...' : 'Run analysis'}
-                </button>
-              )}
-              {latestAnalysis && !scoringResult && (
-                <button
-                  className="btn btn-outline-dark mb-0"
-                  type="button"
-                  disabled={!latestAnalysis}
-                  onClick={props.onAnalyzeClaims}
-                >
-                  {claimAnalysis ? 'Re-run claim analysis' : 'Analyze claims'}
-                </button>
-              )}
-              {latestAnalysis && !scoringResult && (
-                <button
-                  className="btn bg-gradient-dark mb-0"
-                  type="button"
-                  disabled={!props.canVerify}
-                  onClick={props.onVerifyReferences}
-                >
-                  {props.isVerifying ? 'Verifying...' : 'Verify references'}
-                </button>
-              )}
-              {latestAnalysis && !scoringResult && (
-                <button
-                  className="btn btn-outline-dark mb-0"
-                  type="button"
-                  disabled={!props.canScore}
-                  onClick={props.onScoreAndRoute}
-                >
-                  {props.isScoring ? 'Scoring...' : 'Score and route'}
-                </button>
-              )}
-              {latestVersion && (
-                <button
-                  className="btn btn-outline-dark mb-0"
-                  type="button"
-                  disabled={!props.canUpload}
-                  onClick={props.onUpload}
-                >
-                  {props.isUploading ? 'Uploading...' : 'Upload new version'}
-                </button>
-              )}
-              {latestVersion && (
-                <button
-                  className="btn btn-outline-dark mb-0"
-                  type="button"
-                  disabled={!submission}
-                  onClick={props.onRefreshAnalysis}
-                >
-                  Refresh analysis
-                </button>
-              )}
-            </div>
-          </>
-        )}
+          )}
+          {latestAnalysis && (
+            <button
+              type="button"
+              className={secondaryButton}
+              onClick={props.onAnalyzeClaims}
+            >
+              {claimAnalysis ? 'Re-run claim analysis' : 'Analyze claims'}
+            </button>
+          )}
+          {latestAnalysis && (
+            <button
+              type="button"
+              className={secondaryButton}
+              disabled={!props.canVerify}
+              onClick={props.onVerifyReferences}
+            >
+              {props.isVerifying ? 'Verifying…' : 'Verify references'}
+            </button>
+          )}
+          {latestAnalysis && (
+            <button
+              type="button"
+              className={scoringResult ? secondaryButton : primaryButton}
+              disabled={!props.canScore}
+              onClick={props.onScoreAndRoute}
+            >
+              {props.isScoring ? 'Scoring…' : scoringResult ? 'Re-score and route' : 'Score and route'}
+            </button>
+          )}
+          {latestVersion && (
+            <button type="button" className={secondaryButton} onClick={props.onRefreshAnalysis}>
+              Refresh analysis
+            </button>
+          )}
+        </div>
       </div>
-    </div>
+    </section>
   )
 }

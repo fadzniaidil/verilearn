@@ -240,6 +240,7 @@ function App() {
       if (authSession.user.role === 'student') {
         await handleLoadAssignedSupervisors(authSession.user.id)
         await handleLoadStudentSubmissions(authSession.user.id)
+        await handleLoadFeedback(authSession.user.id, false)
       }
       if (authSession.user.role === 'supervisor') {
         await handleLoadSupervisorSubmissions(authSession.user.id)
@@ -252,7 +253,10 @@ function App() {
     }
   }
 
-  async function handleCreateSubmission(event: FormEvent<HTMLFormElement>) {
+  /* Returns whether the submission was actually created: the new-submission
+     modal closes on success and stays open — with the entered values intact —
+     when the backend rejects it. */
+  async function handleCreateSubmission(event: FormEvent<HTMLFormElement>): Promise<boolean> {
     event.preventDefault()
     setIsCreating(true)
     setMessage(null)
@@ -271,8 +275,10 @@ function App() {
       setStudentFeedback([])
       setDashboardSupervisorId(created.supervisor_id ?? '')
       setMessage('Submission created. Upload a thesis draft to create version 1.')
+      return true
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Submission failed')
+      return false
     } finally {
       setIsCreating(false)
     }
@@ -524,22 +530,33 @@ function App() {
     }
   }
 
-  async function handleLoadFeedback() {
-    if (!submission?.student_id) {
+  /* Feedback is loaded per student, not per submission, so one call populates
+     the review-round count for every row in the student's ledger. `announce`
+     is off for the automatic load at sign-in — a status banner nobody asked
+     for is noise. */
+  async function handleLoadFeedback(
+    studentId = submission?.student_id ?? session?.user.id,
+    announce = true,
+  ) {
+    if (!studentId) {
       setMessage('Create or load a student submission before requesting feedback.')
       return
     }
     setIsLoadingFeedback(true)
     try {
-      const feedback = await fetchStudentFeedback(submission.student_id)
+      const feedback = await fetchStudentFeedback(studentId)
       setStudentFeedback(feedback)
-      setMessage(
-        feedback.length > 0
-          ? 'Student feedback loaded.'
-          : 'No feedback has been recorded for this student yet.',
-      )
+      if (announce) {
+        setMessage(
+          feedback.length > 0
+            ? 'Student feedback loaded.'
+            : 'No feedback has been recorded for this student yet.',
+        )
+      }
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Feedback load failed')
+      if (announce) {
+        setMessage(error instanceof Error ? error.message : 'Feedback load failed')
+      }
     } finally {
       setIsLoadingFeedback(false)
     }
@@ -845,9 +862,12 @@ function App() {
               onVerifyReferences={handleVerifyReferences}
               onAnalyzeClaims={handleAnalyzeClaims}
               onScoreAndRoute={handleScoreAndRoute}
-              onLoadFeedback={handleLoadFeedback}
-              onLoadAssignedSupervisors={handleLoadAssignedSupervisors}
-              onLoadStudentSubmissions={handleLoadStudentSubmissions}
+              /* Called with no arguments on purpose: these handlers take an
+                 optional student id first, and passing them straight to onClick
+                 would hand them the click event as that id. */
+              onLoadFeedback={() => void handleLoadFeedback()}
+              onLoadAssignedSupervisors={() => void handleLoadAssignedSupervisors()}
+              onLoadStudentSubmissions={() => void handleLoadStudentSubmissions()}
               onSelectSubmission={setSubmission}
               onOpenMarkdown={handleOpenMarkdown}
               onConvertMarkdown={handleConvertMarkdown}
@@ -880,7 +900,7 @@ function App() {
               onOpenReview={handleOpenReview}
               onSubmitDecision={handleSubmitDecision}
               onLoadDashboard={handleLoadDashboard}
-              onLoadSupervisorSubmissions={handleLoadSupervisorSubmissions}
+              onLoadSupervisorSubmissions={() => void handleLoadSupervisorSubmissions()}
               onOpenEvidenceWorkspace={handleOpenEvidenceWorkspace}
               onCloseEvidenceWorkspace={() => setEvidenceWorkspace(null)}
               thesisKnowledgeGraph={thesisKnowledgeGraph}
