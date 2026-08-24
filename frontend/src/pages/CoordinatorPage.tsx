@@ -1,78 +1,60 @@
-import { PageIntro } from '../components/PageIntro'
-import { Metric } from '../components/Metric'
-import { SupervisorDashboardPanel } from '../components/SupervisorDashboardPanel'
 import type { SupervisorDashboard } from '../api/supervisors'
+import { EmptyState } from '../components/EmptyState'
+import { PageHeader } from '../components/PageHeader'
+import { StatTile } from '../components/StatTile'
+import { SupervisorDashboardPanel } from '../components/SupervisorDashboardPanel'
 
+/**
+ * Programme oversight. A coordinator tracks coverage and workload; they never
+ * decide an academic case, so nothing on this screen offers a decision control.
+ */
 export function CoordinatorPage(props: {
   supervisorDashboard: SupervisorDashboard | null
   dashboardSupervisorId: string
+  dashboardMode: 'self' | 'lookup'
   setDashboardSupervisorId: (id: string) => void
   isLoadingDashboard: boolean
   onLoadDashboard: () => void
 }) {
+  const trend = (label: string) =>
+    props.supervisorDashboard?.risk_trends.find((item) => item.label === label)?.count ?? 0
+
+  const loaded = Boolean(props.supervisorDashboard)
+
   return (
     <>
-      <PageIntro
+      <PageHeader
         eyebrow="Coordinator workspace"
         title="Monitor programme review health"
-        copy="Track review workload and risk trends while leaving academic decisions with authorized reviewers."
+        copy="Track review workload and risk spread across supervisors. Academic decisions stay with the reviewers who hold them."
       />
-      <div className="row g-4">
-        <div className="col-lg-5">
-          <SupervisorDashboardPanel {...props} />
-        </div>
-        <div className="col-lg-7">
-          <div className="card">
-            <div className="card-header pb-0">
-              <h2 className="h5">Programme Oversight</h2>
-            </div>
-            <div className="card-body">
-              <p className="text-sm text-secondary">
-                Coordinators can monitor workload and audit coverage without making
-                academic decisions on flagged submissions.
-              </p>
-              {props.supervisorDashboard ? (
-                <div className="row g-3">
-                  <div className="col-md-4">
-                    <Metric
-                      label="High risk"
-                      value={String(
-                        props.supervisorDashboard.risk_trends.find(
-                          (item) => item.label === 'high',
-                        )?.count ?? 0,
-                      )}
-                    />
-                  </div>
-                  <div className="col-md-4">
-                    <Metric
-                      label="Medium risk"
-                      value={String(
-                        props.supervisorDashboard.risk_trends.find(
-                          (item) => item.label === 'medium',
-                        )?.count ?? 0,
-                      )}
-                    />
-                  </div>
-                  <div className="col-md-4">
-                    <Metric
-                      label="Low risk"
-                      value={String(
-                        props.supervisorDashboard.risk_trends.find(
-                          (item) => item.label === 'low',
-                        )?.count ?? 0,
-                      )}
-                    />
-                  </div>
-                </div>
-              ) : (
-                <p className="text-sm mb-0">
-                  Load a supervisor dashboard to inspect programme signals.
-                </p>
-              )}
-            </div>
+
+      <section className="mb-6">
+        <h3 className="mb-3 font-[family-name:var(--font-mono)] text-[0.6875rem] uppercase tracking-[0.14em] text-[var(--text-3)]">
+          Risk spread
+        </h3>
+        {loaded ? (
+          <div className="grid gap-4 sm:grid-cols-3">
+            <StatTile label="High risk" value={String(trend('high'))} hint="prioritised" empty={trend('high') === 0} />
+            <StatTile label="Medium risk" value={String(trend('medium'))} hint="routed to review" empty={trend('medium') === 0} />
+            <StatTile label="Low risk" value={String(trend('low'))} hint="auto-approved when confident" empty={trend('low') === 0} />
           </div>
-        </div>
-      </div>
+        ) : (
+          <EmptyState
+            title="No programme figures yet"
+            copy="Load a supervisor record below to see how risk is distributed across their assigned submissions."
+          />
+        )}
+      </section>
+
+      <SupervisorDashboardPanel
+        supervisorDashboard={props.supervisorDashboard}
+        dashboardSupervisorId={props.dashboardSupervisorId}
+        setDashboardSupervisorId={props.setDashboardSupervisorId}
+        isLoadingDashboard={props.isLoadingDashboard}
+        onLoadDashboard={props.onLoadDashboard}
+        mode={props.dashboardMode}
+      />
     </>
   )
 }

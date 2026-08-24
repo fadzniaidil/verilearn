@@ -1,5 +1,5 @@
 import type { ReviewQueueDetail, ReviewQueueSummary } from '../api/review'
-import { PageIntro } from '../components/PageIntro'
+import { PageHeader } from '../components/PageHeader'
 import { ReviewDetailPanel } from '../components/ReviewDetailPanel'
 import { ReviewQueueList } from '../components/ReviewQueueList'
 import { initialDecisionForm } from '../types'
@@ -18,13 +18,18 @@ export function ExaminerPage(props: {
 }) {
   return (
     <>
-      <PageIntro
+      <PageHeader
         eyebrow="Examiner workspace"
         title="Inspect evidence read-only"
-        copy="Review routed evidence, risk levels, verification confidence, and rubric outcomes without recording final decisions."
+        copy="Read routed evidence, risk levels, verification confidence, and rubric outcomes. Final decisions stay with the supervisor."
+        aside={
+          <p className="font-[family-name:var(--font-mono)] text-[0.75rem] uppercase tracking-[0.12em] text-[var(--text-2)]">
+            {props.reviewQueue.length} routed
+          </p>
+        }
       />
-      <div className="row g-4">
-        <div className="col-lg-4">
+      <div className="grid gap-5 lg:grid-cols-12">
+        <div className="lg:col-span-4">
           <ReviewQueueList
             items={props.reviewQueue}
             isLoading={props.isLoadingQueue}
@@ -32,7 +37,7 @@ export function ExaminerPage(props: {
             onOpen={props.onOpenReview}
           />
         </div>
-        <div className="col-lg-8">
+        <div className="lg:col-span-8">
           {(props.thesisKnowledgeGraph || props.isLoadingThesisKnowledgeGraph) && (
             <div className="mb-4">
               <ThesisKnowledgeGraphPanel graph={props.thesisKnowledgeGraph} isLoading={props.isLoadingThesisKnowledgeGraph} onClose={props.onCloseThesisKnowledgeGraph} />

@@ -348,7 +348,7 @@ From the diagram legend. Keep these distinguishable in code, status values, and 
 frontend/src/
   App.tsx          session state, API handlers, shell, markdown modal
   pages/           Login, Dashboard, Student, Supervisor, Admin, Examiner, Coordinator
-  components/      RiskBadge, Metric, PageIntro, WorkflowSteps,
+  components/      PageHeader, EmptyState, StatTile, RiskBadge, WorkflowSteps,
                    VerificationEvidenceSummary, ReviewQueueList,
                    ReviewDetailPanel, SupervisorDashboardPanel,
                    EvidenceWorkspacePanel, second-brain/ThesisKnowledgeGraphPanel

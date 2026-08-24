@@ -1,77 +1,160 @@
 import type { SupervisorDashboard } from '../api/supervisors'
-import { Metric } from './Metric'
+import { EmptyState } from './EmptyState'
+import { StatTile } from './StatTile'
 
-/** Shared analytics widget used on the supervisor and coordinator pages. */
-export function SupervisorDashboardPanel(props: {
+/**
+ * Review analytics, shared by the supervisor and coordinator screens.
+ *
+ * The two roles ask different questions of the same data, so the control
+ * changes with them. A supervisor is asking about their own workload — the
+ * system already knows who they are, so it loads their figures and offers no
+ * identifier field. A coordinator is asking about someone else's, so they get
+ * a lookup. Nobody is ever asked to type their own ID.
+ */
+export function SupervisorDashboardPanel({
+  supervisorDashboard,
+  dashboardSupervisorId,
+  setDashboardSupervisorId,
+  isLoadingDashboard,
+  onLoadDashboard,
+  mode = 'self',
+}: {
   supervisorDashboard: SupervisorDashboard | null
   dashboardSupervisorId: string
   setDashboardSupervisorId: (id: string) => void
   isLoadingDashboard: boolean
   onLoadDashboard: () => void
+  mode?: 'self' | 'lookup'
+}) {
+  const outcomes = supervisorDashboard?.decision_outcomes ?? []
+  const confidence = supervisorDashboard?.confidence_by_decision ?? []
+  const issues = supervisorDashboard?.common_issues ?? []
+
+  return (
+    <section className="rounded-[var(--r-md)] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--shadow-1)]">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-[family-name:var(--font-ui)] text-[1.0625rem] font-semibold text-[var(--text)]">
+          {mode === 'self' ? 'Your review record' : 'Supervisor record'}
+        </h2>
+        <button
+          className="btn btn-outline-dark btn-sm mb-0"
+          type="button"
+          onClick={onLoadDashboard}
+          disabled={isLoadingDashboard}
+        >
+          {isLoadingDashboard ? 'Loading...' : supervisorDashboard ? 'Refresh' : 'Load'}
+        </button>
+      </div>
+
+      {mode === 'lookup' && (
+        <div className="mb-4">
+          <label className="form-label" htmlFor="dashboard-supervisor-id">
+            Supervisor ID
+          </label>
+          <input
+            id="dashboard-supervisor-id"
+            className="form-control"
+            placeholder="Paste a supervisor ID to inspect their workload"
+            value={dashboardSupervisorId}
+            onChange={(event) => setDashboardSupervisorId(event.target.value)}
+          />
+        </div>
+      )}
+
+      {!supervisorDashboard ? (
+        <EmptyState
+          title="No figures loaded"
+          copy={
+            mode === 'self'
+              ? 'Load your record to see assigned submissions, decisions recorded, and the citation issues that keep coming back.'
+              : 'Enter a supervisor ID and load their record to compare workload and review coverage across the programme.'
+          }
+        />
+      ) : (
+        <>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <StatTile
+              label="Assigned"
+              value={String(supervisorDashboard.assigned_submission_count)}
+              hint="submissions"
+              empty={supervisorDashboard.assigned_submission_count === 0}
+            />
+            <StatTile
+              label="Pending review"
+              value={String(supervisorDashboard.pending_review_count)}
+              hint="cases"
+              empty={supervisorDashboard.pending_review_count === 0}
+            />
+            <StatTile
+              label="Decisions recorded"
+              value={String(supervisorDashboard.completed_decision_count)}
+              hint="all time"
+              empty={supervisorDashboard.completed_decision_count === 0}
+            />
+          </div>
+
+          <BreakdownList
+            heading="Decisions by outcome"
+            empty="No decisions recorded yet."
+            rows={outcomes.map((outcome) => ({
+              key: outcome.label,
+              label: outcome.label.replaceAll('_', ' '),
+              value: String(outcome.count),
+            }))}
+          />
+          <BreakdownList
+            heading="Average confidence"
+            empty="No confidence figures yet."
+            rows={confidence.map((row) => ({
+              key: row.decision_type,
+              label: row.decision_type.replaceAll('_', ' '),
+              value: `${Math.round(row.average_confidence * 100)}% · ${row.count}`,
+            }))}
+          />
+          <BreakdownList
+            heading="Repeated citation issues"
+            empty="No issue has repeated across submissions yet."
+            rows={issues.map((issue) => ({
+              key: issue.issue,
+              label: issue.issue,
+              value: String(issue.count),
+            }))}
+          />
+        </>
+      )}
+    </section>
+  )
+}
+
+/** A labelled figure list. Rows align on the number so a column of counts scans. */
+function BreakdownList({
+  heading,
+  rows,
+  empty,
+}: {
+  heading: string
+  rows: { key: string; label: string; value: string }[]
+  empty: string
 }) {
   return (
-    <div className="card mt-4">
-      <div className="card-header card-heading">
-        <h2 className="h5">Supervisor Analytics</h2>
-      </div>
-      <div className="card-body">
-        <input
-          className="form-control mb-3"
-          placeholder="Supervisor ID"
-          aria-label="Supervisor ID"
-          value={props.dashboardSupervisorId}
-          onChange={(event) => props.setDashboardSupervisorId(event.target.value)}
-        />
-        <button
-          className="btn btn-outline-dark btn-sm"
-          type="button"
-          onClick={props.onLoadDashboard}
-          disabled={props.isLoadingDashboard}
-        >
-          {props.isLoadingDashboard ? 'Loading...' : 'Load dashboard'}
-        </button>
-        {props.supervisorDashboard && (
-          <div className="mt-3">
-            <Metric
-              label="Assigned submissions"
-              value={String(props.supervisorDashboard.assigned_submission_count)}
-            />
-            <Metric
-              label="Pending review"
-              value={String(props.supervisorDashboard.pending_review_count)}
-            />
-            <Metric
-              label="Completed decisions"
-              value={String(props.supervisorDashboard.completed_decision_count)}
-            />
-            <h3 className="h6 mt-4">Expert outcomes</h3>
-            {props.supervisorDashboard.decision_outcomes.length === 0 ? (
-              <p className="text-sm text-secondary">No expert outcomes recorded yet.</p>
-            ) : (
-              props.supervisorDashboard.decision_outcomes.map((outcome) => (
-                <p className="text-sm mb-1" key={outcome.label}>
-                  {outcome.label.replace('_', ' ')}: {outcome.count}
-                </p>
-              ))
-            )}
-            <h3 className="h6 mt-4">Confidence by outcome</h3>
-            {props.supervisorDashboard.confidence_by_decision.map((outcome) => (
-              <p className="text-sm mb-1" key={outcome.decision_type}>
-                {outcome.decision_type.replace('_', ' ')}: {Math.round(outcome.average_confidence * 100)}%
-                {' '}({outcome.count})
-              </p>
-            ))}
-            <h3 className="h6 mt-4">Common citation issues</h3>
-            {props.supervisorDashboard.common_issues.length === 0 ? (
-              <p className="text-sm text-secondary mb-0">No repeated issues detected yet.</p>
-            ) : (
-              props.supervisorDashboard.common_issues.map((issue) => (
-                <p className="text-sm mb-1" key={issue.issue}>{issue.issue}: {issue.count}</p>
-              ))
-            )}
-          </div>
-        )}
-      </div>
+    <div className="mt-5">
+      <h3 className="mb-2 font-[family-name:var(--font-mono)] text-[0.6875rem] uppercase tracking-[0.14em] text-[var(--text-3)]">
+        {heading}
+      </h3>
+      {rows.length === 0 ? (
+        <p className="text-[0.875rem] text-[var(--text-3)]">{empty}</p>
+      ) : (
+        <dl className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
+          {rows.map((row) => (
+            <div key={row.key} className="flex items-baseline justify-between gap-4 py-2">
+              <dt className="text-[0.875rem] capitalize text-[var(--text-2)]">{row.label}</dt>
+              <dd className="font-[family-name:var(--font-mono)] text-[0.875rem] font-semibold text-[var(--text)]">
+                {row.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
     </div>
   )
 }

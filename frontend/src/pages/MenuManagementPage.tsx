@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import type { UserRole } from '../api/auth'
 import type { NavigationItem, NavigationItemInput } from '../api/navigation'
-import { PageIntro } from '../components/PageIntro'
+import { PageHeader } from '../components/PageHeader'
 
 const roles: UserRole[] = ['student', 'supervisor', 'admin', 'examiner', 'programme_coordinator']
 const emptyForm: NavigationItemInput = {
@@ -35,7 +35,7 @@ export function MenuManagementPage({ items, isLoading, onSave, onRefresh }: Prop
   }
 
   return <>
-    <PageIntro eyebrow="System configuration" title="Menu management" copy="Navigation labels, URL paths, role visibility, order, and active status are stored in PostgreSQL." />
+    <PageHeader eyebrow="System configuration" title="Menu management" copy="Navigation labels, URL paths, role visibility, order, and active status are stored in PostgreSQL." />
     <div className="menu-management-grid">
       <section className="card">
         <div className="card-header card-heading"><h2 className="h5">Database menu items</h2><button className="btn btn-outline-dark btn-sm" onClick={() => void onRefresh()} disabled={isLoading}>Refresh</button></div>

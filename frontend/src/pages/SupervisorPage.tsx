@@ -1,8 +1,9 @@
 import type { ExpertDecisionPayload, ReviewQueueDetail, ReviewQueueSummary } from '../api/review'
 import type { SubmissionDetail } from '../api/submissions'
 import type { EvidenceWorkspace, SupervisorDashboard } from '../api/supervisors'
+import { EmptyState } from '../components/EmptyState'
 import { EvidenceWorkspacePanel } from '../components/EvidenceWorkspacePanel'
-import { PageIntro } from '../components/PageIntro'
+import { PageHeader } from '../components/PageHeader'
 import { ReviewDetailPanel } from '../components/ReviewDetailPanel'
 import { ReviewQueueList } from '../components/ReviewQueueList'
 import { SupervisorDashboardPanel } from '../components/SupervisorDashboardPanel'
@@ -19,6 +20,7 @@ export function SupervisorPage(props: {
   setDecisionForm: (form: DecisionFormState) => void
   supervisorDashboard: SupervisorDashboard | null
   dashboardSupervisorId: string
+  dashboardMode: 'self' | 'lookup'
   setDashboardSupervisorId: (id: string) => void
   isLoadingQueue: boolean
   isSubmittingDecision: boolean
@@ -38,15 +40,26 @@ export function SupervisorPage(props: {
   onOpenThesisKnowledgeGraph: (submissionId: string) => void
   onCloseThesisKnowledgeGraph: () => void
 }) {
+  const pending = props.reviewQueue.length
+  const high = props.reviewQueue.filter((item) => item.risk_level === 'high').length
+
   return (
     <>
-      <PageIntro
+      <PageHeader
         eyebrow="Supervisor workspace"
         title="Review routed academic risk"
-        copy="Inspect evidence, compare rubric and verification signals, and record expert decisions with comments."
+        copy="Inspect evidence, compare rubric and verification signals, and record decisions with comments."
+        aside={
+          <p className="font-[family-name:var(--font-mono)] text-[0.75rem] uppercase tracking-[0.12em] text-[var(--text-2)]">
+            {pending} waiting
+            {high > 0 && <span className="text-[var(--conflict)]"> · {high} high risk</span>}
+          </p>
+        }
       />
-      <div className="row g-4">
-        <div className="col-lg-4">
+
+      <div className="grid gap-5 lg:grid-cols-12">
+        {/* Left: what needs attention. Right: the evidence for whatever is open. */}
+        <div className="flex flex-col gap-5 lg:col-span-4">
           <SupervisorSubmissionList
             items={props.supervisorSubmissions}
             isLoading={props.isLoadingSupervisorSubmissions}
@@ -60,11 +73,15 @@ export function SupervisorPage(props: {
             onRefresh={props.onRefreshQueue}
             onOpen={props.onOpenReview}
           />
-          <SupervisorDashboardPanel {...props} />
         </div>
-        <div className="col-lg-8">
+
+        <div className="lg:col-span-8">
           {props.thesisKnowledgeGraph || props.isLoadingThesisKnowledgeGraph ? (
-            <ThesisKnowledgeGraphPanel graph={props.thesisKnowledgeGraph} isLoading={props.isLoadingThesisKnowledgeGraph} onClose={props.onCloseThesisKnowledgeGraph} />
+            <ThesisKnowledgeGraphPanel
+              graph={props.thesisKnowledgeGraph}
+              isLoading={props.isLoadingThesisKnowledgeGraph}
+              onClose={props.onCloseThesisKnowledgeGraph}
+            />
           ) : props.evidenceWorkspace || props.isLoadingEvidenceWorkspace ? (
             <EvidenceWorkspacePanel
               workspace={props.evidenceWorkspace}
@@ -75,6 +92,19 @@ export function SupervisorPage(props: {
             <ReviewDetailPanel {...props} />
           )}
         </div>
+      </div>
+
+      {/* Analytics is reference, not the review flow: it sits after the work,
+          full width, instead of crowding the queue column. */}
+      <div className="mt-8">
+        <SupervisorDashboardPanel
+          supervisorDashboard={props.supervisorDashboard}
+          dashboardSupervisorId={props.dashboardSupervisorId}
+          setDashboardSupervisorId={props.setDashboardSupervisorId}
+          isLoadingDashboard={props.isLoadingDashboard}
+          onLoadDashboard={props.onLoadDashboard}
+          mode={props.dashboardMode}
+        />
       </div>
     </>
   )
@@ -94,9 +124,11 @@ function SupervisorSubmissionList({
   onOpenThesisKnowledgeGraph: (submissionId: string) => void
 }) {
   return (
-    <div className="card mb-4">
-      <div className="card-header card-heading d-flex justify-content-between align-items-center">
-        <h2 className="h5 mb-0">Assigned Submissions</h2>
+    <section className="rounded-[var(--r-md)] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--shadow-1)]">
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <h2 className="font-[family-name:var(--font-ui)] text-[1.0625rem] font-semibold text-[var(--text)]">
+          Assigned submissions
+        </h2>
         <button
           className="btn btn-outline-dark btn-sm mb-0"
           onClick={onRefresh}
@@ -106,34 +138,46 @@ function SupervisorSubmissionList({
           {isLoading ? 'Loading...' : 'Refresh'}
         </button>
       </div>
-      <div className="card-body">
-        {items.length === 0 ? (
-          <p className="text-sm text-secondary mb-0">
-            No submissions have been assigned to you yet.
-          </p>
-        ) : (
-          items.map((item) => (
-            <div className="submission-list-item" key={item.id}>
-              <span>
-                <strong>{item.title}</strong>
-                <small>
-                  {item.student_name} · {item.status} · {item.versions.length}{' '}
-                  version{item.versions.length === 1 ? '' : 's'}
-                </small>
-              </span>
-              <span className="d-flex flex-column align-items-end gap-2">
-                <span className="badge bg-gradient-secondary">{item.status}</span>
-                <button className="btn btn-outline-dark btn-sm mb-0" type="button" onClick={() => onOpenEvidenceWorkspace(item.id)}>
-                  Evidence workspace
+
+      {items.length === 0 ? (
+        <EmptyState
+          title="No students assigned yet"
+          copy="An administrator links students to you before their drafts reach this list. Once linked, every version they submit appears here."
+        />
+      ) : (
+        <ul className="divide-y divide-[var(--line)]">
+          {items.map((item) => (
+            <li key={item.id} className="py-3 first:pt-0 last:pb-0">
+              <p className="font-[family-name:var(--font-ui)] text-[0.9375rem] font-semibold text-[var(--text)]">
+                {item.title}
+              </p>
+              <p className="mt-0.5 text-[0.8125rem] text-[var(--text-2)]">
+                {item.student_name} · {item.versions.length} version
+                {item.versions.length === 1 ? '' : 's'}
+              </p>
+              <p className="mt-1 font-[family-name:var(--font-mono)] text-[0.6875rem] uppercase tracking-[0.1em] text-[var(--text-3)]">
+                {item.status}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button
+                  className="btn btn-outline-dark btn-sm mb-0"
+                  type="button"
+                  onClick={() => onOpenEvidenceWorkspace(item.id)}
+                >
+                  Open evidence
                 </button>
-                <button className="btn btn-outline-dark btn-sm mb-0" type="button" onClick={() => onOpenThesisKnowledgeGraph(item.id)}>
+                <button
+                  className="btn btn-outline-dark btn-sm mb-0"
+                  type="button"
+                  onClick={() => onOpenThesisKnowledgeGraph(item.id)}
+                >
                   Relationship graph
                 </button>
-              </span>
-            </div>
-          ))
-        )}
-      </div>
-    </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }

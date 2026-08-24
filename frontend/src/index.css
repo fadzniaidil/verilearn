@@ -115,7 +115,6 @@ ol {
 .app-sidenav ul,
 .nav,
 .navbar-nav,
-.role-stack,
 .evidence-list,
 .workflow-steps,
 .detail-tabs {
@@ -152,38 +151,45 @@ body {
    2. Typography
    -------------------------------------------------------------------------- */
 
-h1,
-h2,
-h3,
-h4,
-h5,
-h6,
-.h5,
-.h6 {
-  font-family: var(--font-ui);
-  color: var(--text);
-  letter-spacing: -0.015em;
-  line-height: 1.25;
-  margin: 0 0 0.5rem;
-  font-weight: 600;
+/* These element defaults sit in @layer base deliberately. Tailwind's layer
+   order is theme, base, components, utilities — so anything declared here is
+   overridable by a utility class on the element itself. Left unlayered, these
+   rules would outrank every Tailwind utility in the app and a `text-lg` on an
+   <h2> would silently do nothing. */
+@layer base {
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6,
+  .h5,
+  .h6 {
+    font-family: var(--font-ui);
+    color: var(--text);
+    letter-spacing: -0.015em;
+    line-height: 1.25;
+    margin: 0 0 0.5rem;
+    font-weight: 600;
+  }
+
+  h1 { font-size: clamp(1.75rem, 1.3rem + 1.6vw, 2.4rem); }
+  h2 { font-size: clamp(1.4rem, 1.15rem + 0.9vw, 1.8rem); }
+  h3 { font-size: 1.3rem; }
+  h4 { font-size: 1.15rem; }
+  h5, .h5 { font-size: 1.0625rem; }
+  h6, .h6 { font-size: 0.9375rem; }
+
+  p { margin: 0 0 0.75rem; }
+  p:last-child { margin-bottom: 0; }
+
+  a {
+    color: var(--signal);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 2px;
+  }
+  a:hover { color: var(--ink-700); }
 }
-
-h1 { font-size: clamp(1.75rem, 1.3rem + 1.6vw, 2.4rem); }
-h2 { font-size: clamp(1.4rem, 1.15rem + 0.9vw, 1.8rem); }
-h3 { font-size: 1.3rem; }
-h4 { font-size: 1.15rem; }
-h5, .h5 { font-size: 1.0625rem; }
-h6, .h6 { font-size: 0.9375rem; }
-
-p { margin: 0 0 0.75rem; }
-p:last-child { margin-bottom: 0; }
-
-a {
-  color: var(--signal);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 2px;
-}
-a:hover { color: var(--ink-700); }
 
 code, kbd, samp, pre {
   font-family: var(--font-mono);
@@ -688,28 +694,50 @@ textarea.form-control { min-height: 90px; resize: vertical; }
 .role-checkboxes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; color: var(--text-2); font-size: .83rem; }
 .role-checkboxes label, .menu-active { display: flex; align-items: center; gap: .35rem; text-transform: capitalize; }
 
+/* Below 900px the sidebar becomes an off-canvas drawer rather than a bar that
+   stacks above the content. Laying it out as a wrapping flex row put the brand,
+   the role label, the nav list and the collapse button on the same line, where
+   none of them lined up with anything. As a drawer it keeps its own vertical
+   layout unchanged, and the content underneath keeps the full width.
+
+   The one boolean the shell already has drives it: expanded means the drawer is
+   open, collapsed means it is off-screen. App.tsx starts it collapsed on narrow
+   viewports so a small screen opens on the content, not on the menu. */
 @media (max-width: 900px) {
   .app-shell { flex-direction: column; }
+
   .app-sidenav,
   .sidenav {
-    width: 100%;
-    flex: 1 1 auto;
-    height: auto;
-    position: static;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    padding: 0.75rem;
-    overflow-x: auto;
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 40;
+    width: min(17rem, 82vw);
+    flex: 0 0 auto;
+    height: 100dvh;
+    transform: translateX(0);
+    box-shadow: var(--shadow-3);
+    transition: transform var(--dur) var(--ease);
   }
-  .sidebar-collapsed .app-sidenav { display: none; }
+
+  .sidebar-collapsed .app-sidenav,
+  .sidebar-collapsed .sidenav {
+    transform: translateX(-100%);
+    width: min(17rem, 82vw);
+    flex-basis: auto;
+    padding-inline: 0.9rem;
+  }
+
+  /* A scrim so the drawer reads as being on top of the page, and so tapping
+     away from it is an obvious way out. */
+  .app-shell:not(.sidebar-collapsed)::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    background: rgba(10, 20, 32, 0.45);
+  }
+
   .mobile-menu-button { display: grid; place-items: center; }
-  .sidenav-brand {
-    border-bottom: 0;
-    padding-bottom: 0.5rem;
-    margin-bottom: 0;
-    width: 100%;
-  }
   .main-content { padding: 1rem 1rem 2.5rem; }
   .menu-management-grid { grid-template-columns: 1fr; }
 }
@@ -980,56 +1008,6 @@ textarea.form-control { min-height: 90px; resize: vertical; }
    15. Roles
    -------------------------------------------------------------------------- */
 
-.role-stack {
-  display: grid;
-  gap: 0.6rem;
-}
-
-.role-card {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  width: 100%;
-  text-align: left;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  padding: 0.8rem 0.9rem;
-  cursor: pointer;
-  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
-}
-.role-card:hover { border-color: var(--ink-600); box-shadow: var(--shadow-1); }
-
-/* The label stack: role name, what the role does, then its demo username.
-   Each line does exactly one job, so each gets its own line. */
-.role-card > span:not([class]) {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  min-width: 0;
-}
-.role-card strong {
-  font-family: var(--font-ui);
-  font-size: 0.9375rem;
-  font-weight: 600;
-  color: var(--text);
-}
-.role-card small {
-  font-size: 0.8125rem;
-  line-height: 1.4;
-  color: var(--text-2);
-}
-.role-card small.text-primary {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  color: var(--signal);
-}
-
-.role-card-active {
-  border-color: var(--ink-800);
-  box-shadow: inset 3px 0 0 var(--ink-800), var(--shadow-1);
-}
-
 .role-mark,
 .role-mark-sm {
   display: inline-flex;
@@ -1079,70 +1057,99 @@ textarea.form-control { min-height: 90px; resize: vertical; }
 
 /* --------------------------------------------------------------------------
    16. Auth
-   -------------------------------------------------------------------------- */
+   --------------------------------------------------------------------------
 
-.auth-page {
-  min-height: 100vh;
+   The login screen is the first statement of the "verification ledger" idea:
+   system chrome on cool ink, the workflow itself written out as a numbered
+   record. Layout is Tailwind utilities in the component; only the two things
+   utilities cannot express well live here — the ledger's connector rail and
+   the radio tile's checked/focus states. */
+
+/* The cycle ledger. The rail runs down the left of the rows and the return
+   marker closes the loop back to stage 01, because that return IS the
+   product: a revision is a new version, never an overwrite. */
+.auth-ledger {
+  position: relative;
+  display: grid;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0 0 0 1.1rem;
+  list-style: none;
+}
+.auth-ledger::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.45rem;
+  bottom: 1.5rem;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.16);
+}
+.auth-ledger-row {
+  display: grid;
+  grid-template-columns: 1.75rem 1fr;
+  align-items: baseline;
+  gap: 0.5rem;
+  position: relative;
+}
+.auth-ledger-row::before {
+  content: '';
+  position: absolute;
+  left: -1.1rem;
+  top: 0.55rem;
+  width: 0.7rem;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* The loop-back: a short hook off the rail, then the label. */
+.auth-ledger-return {
+  position: relative;
+  margin-top: 0.15rem;
+  padding-left: 0.55rem;
+}
+.auth-ledger-return::before {
+  content: '';
+  position: absolute;
+  left: -1.1rem;
+  top: -0.35rem;
+  width: 1.4rem;
+  height: 0.75rem;
+  border-left: 1px solid rgba(255, 255, 255, 0.22);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.22);
+  border-bottom-left-radius: 0.5rem;
+}
+
+/* Role tiles. The tile is the role input — there is no separate dropdown, so
+   one decision has exactly one control. */
+.auth-role-tile {
+  display: block;
+  cursor: pointer;
+}
+.auth-role-tile-body {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 2rem 1.25rem;
-  background:
-    radial-gradient(1100px 520px at 8% -8%, rgba(27, 76, 161, 0.16), transparent 60%),
-    linear-gradient(160deg, var(--ink-900) 0%, var(--ink-700) 55%, #10243a 100%);
-}
-
-.auth-container { width: 100%; max-width: 68rem; }
-
-/* The auth layout element is ALSO `.row g-4` and holds three bootstrap columns
-   (col-lg-4 + col-lg-5 + col-lg-3). Do NOT set `display: grid` here: it would
-   override the row's flex layout, force three children into two tracks, and
-   make each col-* percentage resolve against a track instead of the row —
-   collapsing every column to a fraction of its intended width. Let .row and
-   .col-* own the layout; this class only tunes alignment. */
-.auth-grid {
-  align-items: center;
-  row-gap: 2rem;
-}
-
-.auth-copy { color: var(--text-inverse); }
-.auth-title {
-  font-family: var(--font-ui);
-  font-size: clamp(1.9rem, 1.3rem + 2vw, 2.75rem);
-  font-weight: 600;
-  line-height: 1.12;
-  letter-spacing: -0.02em;
-  color: #fff;
-  margin-bottom: 0.75rem;
-}
-.auth-story {
-  color: rgba(238, 243, 249, 0.78);
-  max-width: 46ch;
-  font-size: 1.0625rem;
-}
-
-/* The academic-safety rule is the thesis of the product; it gets the one
-   emphatic treatment on this screen. */
-.auth-principle {
-  margin-top: 1.5rem;
-  padding: 0.9rem 1.1rem;
-  border-left: 3px solid var(--verify);
-  background: rgba(255, 255, 255, 0.06);
-  border-radius: 0 var(--r-md) var(--r-md) 0;
-  color: rgba(238, 243, 249, 0.9);
-  font-size: 0.9375rem;
-}
-
-.auth-card {
+  align-items: flex-start;
+  gap: 0.7rem;
+  height: 100%;
+  padding: 0.75rem 0.85rem;
   background: var(--surface);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow-3);
-  padding: 1.75rem;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  transition: border-color var(--dur) var(--ease),
+    background-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
 }
-
-@media (max-width: 900px) {
-  .auth-story { max-width: none; }
+.auth-role-tile:hover .auth-role-tile-body {
+  border-color: var(--line-strong);
+  background: var(--surface-sunken);
+}
+.auth-role-tile .peer:checked ~ .auth-role-tile-body {
+  border-color: var(--ink-800);
+  background: var(--surface);
+  box-shadow: inset 3px 0 0 var(--ink-800), var(--shadow-1);
+}
+.auth-role-tile .peer:focus-visible ~ .auth-role-tile-body {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
 }
 
 /* --------------------------------------------------------------------------
