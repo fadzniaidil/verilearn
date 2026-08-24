@@ -2,6 +2,8 @@ import type { ExpertDecisionPayload, ReviewQueueDetail, ReviewQueueSummary } fro
 import type { SubmissionDetail } from '../api/submissions'
 import type { EvidenceWorkspace, SupervisorDashboard } from '../api/supervisors'
 import { EmptyState } from '../components/EmptyState'
+import { FlowRail } from '../components/FlowRail'
+import { buildSubmissionFlow } from '../lib/submissionFlow'
 import { EvidenceWorkspacePanel } from '../components/EvidenceWorkspacePanel'
 import { PageHeader } from '../components/PageHeader'
 import { ReviewDetailPanel } from '../components/ReviewDetailPanel'
@@ -152,12 +154,17 @@ function SupervisorSubmissionList({
                 {item.title}
               </p>
               <p className="mt-0.5 text-[0.8125rem] text-[var(--text-2)]">
-                {item.student_name} · {item.versions.length} version
-                {item.versions.length === 1 ? '' : 's'}
+                {item.student_name} · v{Math.max(1, item.versions.length)} ·{' '}
+                {Math.max(0, item.versions.length - 1)} revision
+                {item.versions.length === 2 ? '' : 's'}
               </p>
-              <p className="mt-1 font-[family-name:var(--font-mono)] text-[0.6875rem] uppercase tracking-[0.1em] text-[var(--text-3)]">
-                {item.status}
-              </p>
+              {/* The same rail the student sees, so both sides describe the
+                  draft's position in the loop with one vocabulary. Feedback
+                  rounds are a per-student query and are not loaded here, so the
+                  rail reports stage and revisions only. */}
+              <div className="mt-2">
+                <FlowRail stage={buildSubmissionFlow(item, []).stage} compact />
+              </div>
               <div className="mt-2 flex flex-wrap gap-2">
                 <button
                   className="btn btn-outline-dark btn-sm mb-0"
