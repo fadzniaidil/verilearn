@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 
 import type { EvidenceWorkspace } from '../api/supervisors'
-import { Metric } from './Metric'
+import { StatTile } from './StatTile'
 
 export function EvidenceWorkspacePanel(props: {
   workspace: EvidenceWorkspace | null
@@ -43,9 +43,9 @@ export function EvidenceWorkspacePanel(props: {
           Automated review evidence—not a final academic judgement. Uncertain and conflicting items require human review.
         </div>
         <div className="row g-3 mb-4">
-          <div className="col-md-4"><Metric label="Claims" value={String(workspace.claim_count)} /></div>
-          <div className="col-md-4"><Metric label="Require review" value={String(workspace.review_required_count)} /></div>
-          <div className="col-md-4"><Metric label="References" value={String(workspace.reference_count)} /></div>
+          <div className="col-md-4"><StatTile label="Claims" value={String(workspace.claim_count)} /></div>
+          <div className="col-md-4"><StatTile label="Require review" value={String(workspace.review_required_count)} /></div>
+          <div className="col-md-4"><StatTile label="References" value={String(workspace.reference_count)} /></div>
         </div>
         {!workspace.claim_analysis_run_id ? (
           <p className="text-sm text-secondary mb-0">No claim analysis exists for the current thesis version yet.</p>

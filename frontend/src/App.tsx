@@ -78,7 +78,11 @@ import {
 function App() {
   const [session, setSession] = useState<AuthSession | null>(null)
   const [activePage, setActivePage] = useState<PageKey>('dashboard')
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(
+    /* A narrow screen opens on the content, not on the menu — below 900px the
+       sidebar is an off-canvas drawer, so "collapsed" is the resting state. */
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches,
+  )
   const [navigationItems, setNavigationItems] = useState<NavigationItem[]>([])
   const [allNavigationItems, setAllNavigationItems] = useState<NavigationItem[]>([])
   const [isLoadingNavigation, setIsLoadingNavigation] = useState(false)
@@ -143,6 +147,14 @@ function App() {
   const navItems = useMemo(
     () => navigationItems.filter((item) => !item.permission || can(item.permission)),
     [can, navigationItems],
+  )
+
+  /* The dashboard's "next move" button sends the reader to the screen where
+     that move actually happens — the role's own workspace, which is the first
+     nav entry that is not the dashboard itself. */
+  const workspaceItem = useMemo(
+    () => navItems.find((item) => item.page_key !== 'dashboard') ?? null,
+    [navItems],
   )
 
   const navigateTo = useCallback((item: NavigationItem, replace = false) => {
@@ -592,9 +604,10 @@ function App() {
   }
 
   async function handleLoadDashboard() {
-    const supervisorId = dashboardSupervisorId || submission?.supervisor_id
+    const ownId = session?.user.role === 'supervisor' ? session.user.id : undefined
+    const supervisorId = dashboardSupervisorId || ownId || submission?.supervisor_id
     if (!supervisorId) {
-      setMessage('No supervisor ID is available for dashboard loading.')
+      setMessage('Enter a supervisor ID to load their record.')
       return
     }
     setIsLoadingDashboard(true)
@@ -726,6 +739,8 @@ function App() {
                   }`}
                   onClick={() => navigateTo(item)}
                   title={isSidebarCollapsed ? item.label : undefined}
+                  aria-label={isSidebarCollapsed ? item.label : undefined}
+                  aria-current={activePage === item.page_key ? 'page' : undefined}
                 >
                   <span className="nav-icon" aria-hidden="true">{item.label.slice(0, 1)}</span>
                   {!isSidebarCollapsed && <span className="nav-link-text">{item.label}</span>}
@@ -780,6 +795,8 @@ function App() {
               latestAnalysis={latestAnalysis}
               scoringResult={scoringResult}
               queueStats={queueStats}
+              workspaceLabel={workspaceItem?.label.toLowerCase()}
+              onOpenWorkspace={workspaceItem ? () => navigateTo(workspaceItem) : undefined}
             />
           )}
 
@@ -834,6 +851,7 @@ function App() {
               setDecisionForm={setDecisionForm}
               supervisorDashboard={supervisorDashboard}
               dashboardSupervisorId={dashboardSupervisorId}
+              dashboardMode={session.user.role === 'supervisor' ? 'self' : 'lookup'}
               setDashboardSupervisorId={setDashboardSupervisorId}
               isLoadingQueue={isLoadingQueue}
               isSubmittingDecision={isSubmittingDecision}
@@ -899,6 +917,7 @@ function App() {
             <CoordinatorPage
               supervisorDashboard={supervisorDashboard}
               dashboardSupervisorId={dashboardSupervisorId}
+              dashboardMode={session.user.role === 'supervisor' ? 'self' : 'lookup'}
               setDashboardSupervisorId={setDashboardSupervisorId}
               isLoadingDashboard={isLoadingDashboard}
               onLoadDashboard={handleLoadDashboard}
