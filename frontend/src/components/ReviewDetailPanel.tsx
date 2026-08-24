@@ -1,6 +1,7 @@
 import type { ExpertDecisionPayload, ReviewQueueDetail } from '../api/review'
 import type { DecisionFormState } from '../types'
-import { Metric } from './Metric'
+import { EmptyState } from './EmptyState'
+import { StatTile } from './StatTile'
 import { VerificationEvidenceSummary } from './VerificationEvidenceSummary'
 
 /**
@@ -20,15 +21,10 @@ export function ReviewDetailPanel(props: {
   const detail = props.reviewDetail
   if (!detail) {
     return (
-      <div className="card">
-        <div className="card-body p-4 empty-state">
-          <h2 className="h5">Review Evidence</h2>
-          <p className="text-sm text-secondary mb-0">
-            Select a routed case to inspect citations, reference verification,
-            scoring, and decision history.
-          </p>
-        </div>
-      </div>
+      <EmptyState
+        title="No case open"
+        copy="Pick a routed case from the queue to read its citations, reference verification, rubric scoring, and decision history side by side."
+      />
     )
   }
 
@@ -43,19 +39,19 @@ export function ReviewDetailPanel(props: {
       <div className="card-body">
         <div className="row g-3 mb-4">
           <div className="col-md-3">
-            <Metric label="Score" value={`${detail.rubric_score.total_score}/20`} />
+            <StatTile label="Score" value={`${detail.rubric_score.total_score}/20`} />
           </div>
           <div className="col-md-3">
-            <Metric label="Risk" value={detail.risk_assessment.risk_level} />
+            <StatTile label="Risk" value={detail.risk_assessment.risk_level} />
           </div>
           <div className="col-md-3">
-            <Metric
+            <StatTile
               label="Confidence"
               value={`${Math.round(detail.risk_assessment.confidence * 100)}%`}
             />
           </div>
           <div className="col-md-3">
-            <Metric label="Priority" value={detail.item.priority} />
+            <StatTile label="Priority" value={detail.item.priority} />
           </div>
         </div>
         <p className="text-sm">{detail.risk_assessment.explanation}</p>

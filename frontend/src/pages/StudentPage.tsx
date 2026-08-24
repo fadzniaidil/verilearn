@@ -8,7 +8,7 @@ import { CurrentSubmissionCard } from '../components/student/CurrentSubmissionCa
 import { StudentDetailsPanel } from '../components/student/StudentDetailsPanel'
 import { StudentFeedbackPanel } from '../components/student/StudentFeedbackPanel'
 import { StudentSubmissionList } from '../components/student/StudentSubmissionList'
-import { PageIntro } from '../components/PageIntro'
+import { PageHeader } from '../components/PageHeader'
 import { WorkflowSteps } from '../components/WorkflowSteps'
 import { SubmissionStatusSummary } from '../components/student/SubmissionStatusSummary'
 import type { FormState } from '../types'
@@ -108,12 +108,14 @@ export function StudentPage(props: {
 
   return (
     <>
-      <PageIntro
+      <PageHeader
         eyebrow="Student workspace"
         title="Submit and verify thesis drafts"
         copy="Create versioned submissions, upload draft files, run reference checks, and read feedback after supervisor review."
       />
-      <WorkflowSteps steps={workflowSteps} />
+      <div className="mb-6">
+        <WorkflowSteps steps={workflowSteps} />
+      </div>
       <div className="row g-4">
         <div className="col-lg-8">
           <CurrentSubmissionCard
