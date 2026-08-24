@@ -149,6 +149,23 @@ function App() {
     [can, navigationItems],
   )
 
+  /* The initial value above is only correct for the width the app loaded at.
+     Crossing the 900px line changes what the sidebar *is* — a drawer below it,
+     a persistent rail above — so the resting state has to follow the viewport,
+     otherwise a window that starts narrow keeps an off-canvas drawer collapsed
+     over a desktop layout. */
+  useEffect(() => {
+    const narrow = window.matchMedia('(max-width: 900px)')
+    /* Reconcile on mount as well as on resize: the initial state was decided
+       at the width the app loaded at, which is not necessarily the width it is
+       being looked at. React bails out when the value is unchanged, so running
+       this on every resize event costs nothing. */
+    const sync = () => setIsSidebarCollapsed(narrow.matches)
+    sync()
+    window.addEventListener('resize', sync)
+    return () => window.removeEventListener('resize', sync)
+  }, [])
+
   /* The dashboard's "next move" button sends the reader to the screen where
      that move actually happens — the role's own workspace, which is the first
      nav entry that is not the dashboard itself. */
