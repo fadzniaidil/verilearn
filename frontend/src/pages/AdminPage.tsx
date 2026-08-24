@@ -1,7 +1,8 @@
 import type { FormEvent } from 'react'
 
 import type { AuthSession } from '../api/auth'
-import { PageIntro } from '../components/PageIntro'
+import { EmptyState } from '../components/EmptyState'
+import { PageHeader } from '../components/PageHeader'
 import { formatPermission } from '../lib/format'
 import type { AssignmentFormState } from '../types'
 import type { ResearchLibraryCandidate, ResearchLibraryPaper } from '../api/admin'
@@ -46,97 +47,88 @@ export function AdminPage({
 
   return (
     <>
-      <PageIntro
+      <PageHeader
         eyebrow="Admin workspace"
         title="Govern access and auditability"
         copy="Manage role boundaries, assign students to supervisors, and keep supervision accountable before submissions begin."
       />
-      <AISettingsPanel />
-      <div className="row g-4">
-        <div className="col-lg-8">
-          <div className="card">
-            <div className="card-header card-heading">
-              <h2 className="h5">Role and Permission Matrix</h2>
-            </div>
-            <div className="table-responsive">
-              <table className="table align-items-center mb-0">
-                <thead>
-                  <tr>
-                    <th>Role</th>
-                    <th>Access</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {matrix.map(([role, access]) => (
-                    <tr key={role}>
-                      <td className="text-sm font-weight-bold">{role}</td>
-                      <td className="text-sm text-secondary">{access}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-        <div className="col-lg-4">
-          <div className="card">
-            <div className="card-body">
-              <h2 className="h5">Admin Session</h2>
-              <p className="text-sm text-secondary mb-3">{session.user.email}</p>
-              <div className="d-flex flex-wrap gap-2">
-                {session.permissions.map((permission) => (
-                  <span className="badge bg-gradient-secondary" key={permission}>
-                    {formatPermission(permission)}
-                  </span>
-                ))}
+      <div className="mb-6 grid gap-5 lg:grid-cols-12">
+        {/* Assigning a supervisor is the gate on the whole cycle — a student
+            cannot submit until this link exists — so it leads the screen. */}
+        <section className="rounded-[var(--r-md)] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--shadow-1)] lg:col-span-5">
+          <h2 className="font-[family-name:var(--font-ui)] text-[1.0625rem] font-semibold text-[var(--text)]">
+            Assign a supervisor
+          </h2>
+          <p className="mt-1 mb-4 text-[0.875rem] text-[var(--text-2)]">
+            A student cannot create a submission until they are linked to a
+            supervisor. Use the usernames people sign in with.
+          </p>
+          <form onSubmit={onAssignStudentSupervisor}>
+            <label className="form-label" htmlFor="assign-student-username">
+              Student username
+            </label>
+            <input
+              id="assign-student-username"
+              className="form-control mb-3"
+              value={assignmentForm.student_username}
+              onChange={(event) =>
+                setAssignmentForm({ ...assignmentForm, student_username: event.target.value })
+              }
+            />
+            <label className="form-label" htmlFor="assign-supervisor-username">
+              Supervisor username
+            </label>
+            <input
+              id="assign-supervisor-username"
+              className="form-control mb-4"
+              value={assignmentForm.supervisor_username}
+              onChange={(event) =>
+                setAssignmentForm({ ...assignmentForm, supervisor_username: event.target.value })
+              }
+            />
+            <button className="btn bg-gradient-primary mb-0 w-100" disabled={isAssigningSupervisor}>
+              {isAssigningSupervisor ? 'Assigning...' : 'Assign student'}
+            </button>
+          </form>
+        </section>
+
+        <section className="rounded-[var(--r-md)] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--shadow-1)] lg:col-span-7">
+          <h2 className="mb-4 font-[family-name:var(--font-ui)] text-[1.0625rem] font-semibold text-[var(--text)]">
+            What each role can reach
+          </h2>
+          <dl className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
+            {matrix.map(([role, access]) => (
+              <div key={role} className="grid gap-1 py-3 sm:grid-cols-[10rem_1fr] sm:gap-4">
+                <dt className="font-[family-name:var(--font-ui)] text-[0.9375rem] font-semibold text-[var(--text)]">
+                  {role}
+                </dt>
+                <dd className="text-[0.875rem] text-[var(--text-2)]">{access}</dd>
               </div>
-            </div>
-          </div>
-          <div className="card mt-4">
-            <div className="card-header card-heading">
-              <h2 className="h5">Assign Supervisor</h2>
-            </div>
-            <div className="card-body">
-              <form onSubmit={onAssignStudentSupervisor}>
-                <label className="form-label" htmlFor="assign-student-username">
-                  Student username
-                </label>
-                <input
-                  id="assign-student-username"
-                  className="form-control mb-3"
-                  value={assignmentForm.student_username}
-                  onChange={(event) =>
-                    setAssignmentForm({
-                      ...assignmentForm,
-                      student_username: event.target.value,
-                    })
-                  }
-                />
-                <label className="form-label" htmlFor="assign-supervisor-username">
-                  Supervisor username
-                </label>
-                <input
-                  id="assign-supervisor-username"
-                  className="form-control mb-3"
-                  value={assignmentForm.supervisor_username}
-                  onChange={(event) =>
-                    setAssignmentForm({
-                      ...assignmentForm,
-                      supervisor_username: event.target.value,
-                    })
-                  }
-                />
-                <button
-                  className="btn bg-gradient-primary mb-0 w-100"
-                  disabled={isAssigningSupervisor}
+            ))}
+          </dl>
+
+          <details className="mt-5 border-t border-[var(--line)] pt-4">
+            <summary className="cursor-pointer text-[0.875rem] font-semibold text-[var(--text)]">
+              Your own session ({session.user.email})
+            </summary>
+            <ul className="mt-3 flex flex-wrap gap-2">
+              {session.permissions.map((permission) => (
+                <li
+                  key={permission}
+                  className="rounded-[var(--r-pill)] bg-[var(--signal-bg)] px-3 py-1 font-[family-name:var(--font-mono)] text-[0.6875rem] uppercase tracking-[0.08em] text-[var(--signal)]"
                 >
-                  {isAssigningSupervisor ? 'Assigning...' : 'Assign student'}
-                </button>
-              </form>
-            </div>
-          </div>
-        </div>
+                  {formatPermission(permission)}
+                </li>
+              ))}
+            </ul>
+          </details>
+        </section>
       </div>
+
+      <div className="mb-6">
+        <AISettingsPanel />
+      </div>
+
       <div className="card mt-4">
         <div className="card-header card-heading d-flex justify-content-between align-items-center">
           <div>
@@ -170,7 +162,10 @@ export function AdminPage({
             </div>
           )}
           {researchLibraryCandidates.length === 0 ? (
-            <p className="text-sm mb-0">No stored crawler papers are available. Download a legal/open-access crawler result first.</p>
+            <EmptyState
+              title="No crawler results stored"
+              copy="Download an open-access result from the crawler first. Stored records appear here ready to promote into the shared library."
+            />
           ) : (
             <div className="table-responsive">
               <table className="table align-items-center mb-0">
