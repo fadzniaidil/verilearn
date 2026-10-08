@@ -3,7 +3,7 @@ import pytest
 from app.schemas.auth import AuthUser
 from app.services.auth import create_session_token, verify_session_token
 from app.services.second_brain.access import can_view_thesis_graph
-from app.services.second_brain.research_library import normalize_doi
+from app.services.second_brain.vault import normalize_doi
 
 
 class _Result:
@@ -72,5 +72,5 @@ def test_unscoped_roles_cannot_view_thesis_graph(role: str) -> None:
         (None, None),
     ],
 )
-def test_research_library_normalizes_doi_for_exact_linking(raw, expected) -> None:
+def test_vault_normalizes_doi_for_exact_linking(raw, expected) -> None:
     assert normalize_doi(raw) == expected

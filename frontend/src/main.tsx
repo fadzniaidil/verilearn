@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 // The Material Dashboard bootstrap sheet it replaced lived outside frontend/,
 // which broke container builds and blocked its own image assets in dev.
 import './index.css'
+import './workspace.css'
 import App from './App.tsx'
 
 createRoot(document.getElementById('root')!).render(

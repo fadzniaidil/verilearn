@@ -4,6 +4,8 @@ from pathlib import Path
 
 from docx import Document
 
+from app.services.parsing.markdown_converter import is_conversion_banner
+
 
 PARSER_NAME = "docx-basic-citation-parser"
 PARSER_VERSION = "0.1.0"
@@ -57,7 +59,81 @@ class ParsedDocxDocument:
 def parse_docx(path: Path) -> ParsedDocxDocument:
     document = Document(path)
     paragraphs = [paragraph.text.strip() for paragraph in document.paragraphs]
-    nonempty_paragraphs = [text for text in paragraphs if text]
+    return parse_paragraphs(paragraphs, source_format="docx")
+
+
+def parse_markdown(path: Path, *, source_format: str = "md") -> ParsedDocxDocument:
+    """Parse the Markdown review copy every upload already produces.
+
+    Uploads accept DOCX, PDF, TXT, and Markdown, and each one is converted to a
+    Markdown review copy on upload. Parsing that copy is what lets the other
+    three formats reach the same citation and bibliography extraction as DOCX,
+    rather than being accepted and then silently skipped.
+
+    Markdown syntax is stripped rather than interpreted: the extraction below
+    works on plain paragraph text, and a heading's leading hashes or a list
+    item's bullet would otherwise end up inside a reference string.
+    """
+    text = path.read_text(encoding="utf-8", errors="replace")
+    paragraphs = [
+        _strip_markdown(block)
+        for block in _split_markdown_blocks(text)
+        # The converter's own provenance note is not part of the draft. Left in,
+        # it reaches the claim extractor as two well-formed sentences and a
+        # supervisor is asked to judge text the system wrote about itself.
+        if not is_conversion_banner(block)
+    ]
+    return parse_paragraphs(paragraphs, source_format=source_format)
+
+
+def _split_markdown_blocks(text: str) -> list[str]:
+    """Blank-line separated blocks, with fenced code removed.
+
+    A bibliography entry wraps across lines in some converters' output, so a
+    block is joined into one paragraph rather than split per line.
+    """
+    blocks: list[str] = []
+    current: list[str] = []
+    in_fence = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if not stripped:
+            if current:
+                blocks.append(" ".join(current))
+                current = []
+            continue
+        current.append(stripped)
+    if current:
+        blocks.append(" ".join(current))
+    return blocks
+
+
+_MD_HEADING = re.compile(r"^#{1,6}\s+")
+_MD_LIST = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
+_MD_QUOTE = re.compile(r"^>\s?")
+_MD_LINK = re.compile(r"\[([^\]]*)\]\(([^)]*)\)")
+_MD_EMPHASIS = re.compile(r"(\*\*|__|\*|_|`)")
+
+
+def _strip_markdown(block: str) -> str:
+    text = _MD_QUOTE.sub("", block)
+    text = _MD_HEADING.sub("", text)
+    text = _MD_LIST.sub("", text)
+    # A markdown link keeps both halves: the label may be the reference title and
+    # the target may be the DOI URL, and dropping either loses real metadata.
+    text = _MD_LINK.sub(lambda m: f"{m.group(1)} {m.group(2)}".strip(), text)
+    text = _MD_EMPHASIS.sub("", text)
+    return text.strip()
+
+
+def parse_paragraphs(paragraphs: list[str], *, source_format: str) -> ParsedDocxDocument:
+    """Citation and bibliography extraction, independent of the source format."""
+    nonempty_paragraphs = [text.strip() for text in paragraphs if text and text.strip()]
     bibliography_start = _find_bibliography_start(nonempty_paragraphs)
     body_paragraphs = (
         nonempty_paragraphs[:bibliography_start]
@@ -83,7 +159,7 @@ def parse_docx(path: Path) -> ParsedDocxDocument:
         uncertainty_flags.append("some_references_missing_year_and_doi")
 
     return ParsedDocxDocument(
-        source_format="docx",
+        source_format=source_format,
         status="needs_review" if uncertainty_flags else "parsed",
         extracted_text="\n\n".join(nonempty_paragraphs),
         paragraph_count=len(nonempty_paragraphs),

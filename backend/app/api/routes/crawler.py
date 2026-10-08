@@ -4,7 +4,9 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
 from psycopg import Connection
 
+from app.api.dependencies import get_current_user
 from app.db.connection import get_connection
+from app.schemas.auth import AuthUser
 from app.schemas.crawler import (
     CrawlerDoiResult,
     CrawlerDownloadRequest,
@@ -20,6 +22,7 @@ from app.services.references.crawler_sources import (
     IEEECrawlerService,
     OpenAlexCrawlerService,
     ScopusCrawlerService,
+    SpringerCrawlerService,
     UnpaywallService,
     has_full_text_pdf,
     merge_doi_results,
@@ -30,9 +33,24 @@ from app.services.references.pdf_downloader import PDFDownloader
 logger = logging.getLogger("verilearn.api.crawler")
 router = APIRouter(prefix="/v1/crawl", tags=["crawlers"])
 
+# The crawler calls external academic APIs on the institution's behalf and writes
+# downloaded files to disk, so it is not an anonymous surface: an open endpoint
+# is both a quota drain against keyed sources and an open file-fetching proxy.
+# It is a supervisor and admin research tool.
+CRAWLER_ROLES = frozenset({"supervisor", "admin"})
+
+
+def _require_crawler_access(user: AuthUser) -> None:
+    if user.role not in CRAWLER_ROLES:
+        raise HTTPException(status_code=403, detail="This role cannot use the reference crawler.")
+
 
 @router.post("/search", response_model=list[CrawlerPaperResult])
-async def search_papers(request: CrawlerSearchRequest) -> list[CrawlerPaperResult]:
+async def search_papers(
+    request: CrawlerSearchRequest,
+    current_user: AuthUser = Depends(get_current_user),
+) -> list[CrawlerPaperResult]:
+    _require_crawler_access(current_user)
     if not request.query.strip():
         raise HTTPException(status_code=400, detail="Search query cannot be empty")
 
@@ -47,6 +65,8 @@ async def search_papers(request: CrawlerSearchRequest) -> list[CrawlerPaperResul
         tasks.append(ScopusCrawlerService.search(request.query, limit=request.limit))
     if "IEEE Xplorer" in request.platforms:
         tasks.append(IEEECrawlerService.search(request.query, limit=request.limit))
+    if "Springer Nature" in request.platforms:
+        tasks.append(SpringerCrawlerService.search(request.query, limit=request.limit))
     if "Google Scholar" in request.platforms:
         tasks.append(GoogleScholarCrawlerService.search(request.query, limit=request.limit))
 
@@ -62,7 +82,11 @@ async def search_papers(request: CrawlerSearchRequest) -> list[CrawlerPaperResul
 
 
 @router.get("/doi", response_model=CrawlerDoiResult)
-async def resolve_doi(doi: str = Query(..., description="DOI of the academic paper")) -> CrawlerDoiResult:
+async def resolve_doi(
+    doi: str = Query(..., description="DOI of the academic paper"),
+    current_user: AuthUser = Depends(get_current_user),
+) -> CrawlerDoiResult:
+    _require_crawler_access(current_user)
     crossref_result, openalex_result, unpaywall_result = await asyncio.gather(
         CrawlerCrossrefService.resolve_doi(doi),
         OpenAlexCrawlerService.resolve_doi(doi),
@@ -79,8 +103,10 @@ async def resolve_doi(doi: str = Query(..., description="DOI of the academic pap
 @router.post("/download", response_model=CrawlerDownloadResult)
 async def download_paper_pdf(
     request: CrawlerDownloadRequest,
+    current_user: AuthUser = Depends(get_current_user),
     connection: Connection = Depends(get_connection),
 ) -> CrawlerDownloadResult:
+    _require_crawler_access(current_user)
     if not request.url.startswith(("http://", "https://")):
         raise HTTPException(status_code=400, detail="Invalid URL format. Must start with http:// or https://")
 

@@ -14,6 +14,10 @@ class EvidenceWorkspaceReference(BaseModel):
     verification_confidence: float | None
     matched_venue: str | None
     uncertainty_flags: list[str] = Field(default_factory=list)
+    # The fabrication check, reported beside the Crossref outcome rather than in
+    # place of it. A source Crossref cannot confirm is not thereby fabricated,
+    # and a supervisor needs both answers to tell those two cases apart.
+    plausibility_status: str | None = None
     linked_claim_count: int
 
 

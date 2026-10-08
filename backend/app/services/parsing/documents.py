@@ -11,17 +11,36 @@ from app.schemas.analysis import (
     ReferenceVerificationDetail,
     SubmissionAnalysis,
 )
-from app.services.parsing.docx_parser import PARSER_NAME, PARSER_VERSION, parse_docx
+from app.services.parsing.docx_parser import (
+    PARSER_NAME,
+    PARSER_VERSION,
+    parse_docx,
+    parse_markdown,
+)
 
 
 def _new_id() -> str:
     return str(uuid4())
 
 
-def analyze_submission(connection: Connection, submission_id: str) -> ParsedDocumentDetail:
+def analyze_submission(
+    connection: Connection,
+    submission_id: str,
+    *,
+    actor_user_id: str | None = None,
+) -> ParsedDocumentDetail:
+    """Parse the submission's current version.
+
+    `actor_user_id` is the authenticated principal that triggered the run and is
+    recorded on the audit events. Analysis events used to be written with a null
+    actor, so the trail could not answer who ran a check - during the flow review
+    a verification run appeared that could not be attributed to any call made.
+    It stays optional because scripts and tests drive the service directly.
+    """
     version = connection.execute(
         """
-        SELECT tv.id, tv.file_path, tv.original_filename, tv.file_mime_type
+        SELECT tv.id, tv.file_path, tv.original_filename, tv.file_mime_type,
+               tv.markdown_path, tv.markdown_status
         FROM submissions s
         JOIN thesis_versions tv ON tv.id = s.current_version_id
         WHERE s.id = %s
@@ -34,23 +53,50 @@ def analyze_submission(connection: Connection, submission_id: str) -> ParsedDocu
     file_path = Path(version["file_path"])
     suffix = file_path.suffix.lower()
     mime_type = version["file_mime_type"] or ""
-    if suffix != ".docx" and "wordprocessingml.document" not in mime_type:
-        return _record_failed_parse(
-            connection,
-            thesis_version_id=version["id"],
-            source_format=suffix.lstrip(".") or "unknown",
-            uncertainty_flags=["unsupported_document_format", "docx_required_for_mvp_parser"],
-        )
+    source_format = suffix.lstrip(".") or "unknown"
+    is_docx = suffix == ".docx" or "wordprocessingml.document" in mime_type
 
-    try:
-        parsed = parse_docx(file_path)
-    except Exception as exc:
-        return _record_failed_parse(
-            connection,
-            thesis_version_id=version["id"],
-            source_format="docx",
-            uncertainty_flags=["docx_parse_error", exc.__class__.__name__],
-        )
+    # DOCX is read directly. Every other accepted format is read through the
+    # Markdown review copy produced at upload, so PDF, TXT, and Markdown reach
+    # the same citation and bibliography extraction instead of being accepted
+    # and then skipped.
+    if is_docx:
+        try:
+            parsed = parse_docx(file_path)
+        except Exception as exc:
+            return _record_failed_parse(
+                connection,
+                thesis_version_id=version["id"],
+                actor_user_id=actor_user_id,
+                source_format="docx",
+                uncertainty_flags=["docx_parse_error", exc.__class__.__name__],
+            )
+    else:
+        markdown_path = Path(version["markdown_path"]) if version["markdown_path"] else None
+        if version["markdown_status"] != "converted" or markdown_path is None:
+            # Conversion failed - a PDF with Docling absent is the common case.
+            # Recorded as its own flag so "we could not read this file" is never
+            # mistaken for "we read it and found nothing".
+            return _record_failed_parse(
+                connection,
+                thesis_version_id=version["id"],
+                actor_user_id=actor_user_id,
+                source_format=source_format,
+                uncertainty_flags=[
+                    "markdown_conversion_unavailable",
+                    f"markdown_status_{version['markdown_status'] or 'missing'}",
+                ],
+            )
+        try:
+            parsed = parse_markdown(markdown_path, source_format=source_format)
+        except Exception as exc:
+            return _record_failed_parse(
+                connection,
+                thesis_version_id=version["id"],
+                actor_user_id=actor_user_id,
+                source_format=source_format,
+                uncertainty_flags=["markdown_parse_error", exc.__class__.__name__],
+            )
     parsed_document_id = _new_id()
 
     with connection.transaction():
@@ -170,6 +216,7 @@ def analyze_submission(connection: Connection, submission_id: str) -> ParsedDocu
         )
         _insert_audit_event(
             connection,
+            actor_user_id=actor_user_id,
             entity_id=parsed_document_id,
             action="parsed",
             details={
@@ -214,12 +261,25 @@ def get_submission_analysis(connection: Connection, submission_id: str) -> Submi
     )
 
 
+def reload_parsed_document(connection: Connection, parsed_document_id: str) -> ParsedDocumentDetail:
+    """Re-read a parsed document with everything now attached to it.
+
+    analyze_submission returns the document as it stood at parse time, before any
+    verification rows exist. Callers that run verification afterwards and then
+    report the result need the current state, or every reference in their
+    response carries a null latest_verification while the stored rows say
+    otherwise.
+    """
+    return _get_parsed_document(connection, parsed_document_id)
+
+
 def _record_failed_parse(
     connection: Connection,
     *,
     thesis_version_id: str,
     source_format: str,
     uncertainty_flags: list[str],
+    actor_user_id: str | None = None,
 ) -> ParsedDocumentDetail:
     parsed_document_id = _new_id()
     with connection.transaction():
@@ -247,6 +307,7 @@ def _record_failed_parse(
         )
         _insert_audit_event(
             connection,
+            actor_user_id=actor_user_id,
             entity_id=parsed_document_id,
             action="parse_failed",
             details={
@@ -333,13 +394,42 @@ def _get_parsed_document(connection: Connection, parsed_document_id: str) -> Par
           evidence_json,
           created_at
         FROM reference_verifications
-        WHERE parsed_document_id = %s
+        WHERE parsed_document_id = %s AND source = 'crossref'
+        ORDER BY reference_id, created_at DESC
+        """,
+        (parsed_document_id,),
+    ).fetchall()
+    # Kept as a separate query rather than one DISTINCT ON over every source: the
+    # AI plausibility row is newer than the Crossref row it comments on, so a
+    # single "latest per reference" would hide the Crossref evidence behind it.
+    plausibility_rows = connection.execute(
+        """
+        SELECT DISTINCT ON (reference_id)
+          id,
+          reference_id,
+          source,
+          status,
+          matched_doi,
+          matched_title,
+          matched_authors_text,
+          matched_publication_year,
+          matched_venue,
+          confidence,
+          match_explanation,
+          uncertainty_flags,
+          evidence_json,
+          created_at
+        FROM reference_verifications
+        WHERE parsed_document_id = %s AND source = 'ai_plausibility'
         ORDER BY reference_id, created_at DESC
         """,
         (parsed_document_id,),
     ).fetchall()
     verifications_by_reference_id = {
         row["reference_id"]: ReferenceVerificationDetail(**row) for row in verification_rows
+    }
+    plausibility_by_reference_id = {
+        row["reference_id"]: ReferenceVerificationDetail(**row) for row in plausibility_rows
     }
 
     return ParsedDocumentDetail(
@@ -359,6 +449,7 @@ def _get_parsed_document(connection: Connection, parsed_document_id: str) -> Par
             ReferenceDetail(
                 **reference,
                 latest_verification=verifications_by_reference_id.get(reference["id"]),
+                plausibility_assessment=plausibility_by_reference_id.get(reference["id"]),
             )
             for reference in reference_rows
         ],
@@ -371,13 +462,14 @@ def _insert_audit_event(
     entity_id: str,
     action: str,
     details: dict,
+    actor_user_id: str | None = None,
 ) -> None:
     connection.execute(
         """
         INSERT INTO audit_events (
           id, actor_user_id, entity_type, entity_id, action, details_json
         )
-        VALUES (%s, NULL, 'parsed_document', %s, %s, %s::jsonb)
+        VALUES (%s, %s, 'parsed_document', %s, %s, %s::jsonb)
         """,
-        (_new_id(), entity_id, action, json.dumps(details)),
+        (_new_id(), actor_user_id, entity_id, action, json.dumps(details)),
     )

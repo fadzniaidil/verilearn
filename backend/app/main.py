@@ -16,11 +16,17 @@ from app.api.routes.submissions import router as submissions_router
 from app.api.routes.supervisors import router as supervisors_router
 from app.core.config import settings
 from app.db.migrate import run_migrations
+from app.services.auto_verification import recover_interrupted_runs
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     run_migrations()
+    # A verification task lives in this process. If the process died mid-run the
+    # version is still marked 'running', and the student is shown a spinner that
+    # will never resolve - worse than being told the check did not finish, since
+    # one invites waiting and the other invites retrying.
+    recover_interrupted_runs()
     yield
 
 

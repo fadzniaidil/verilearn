@@ -1,6 +1,11 @@
+import asyncio
 import logging
+import re
+import time
 from html.parser import HTMLParser
-from urllib.parse import quote
+import urllib.error
+import urllib.request
+from urllib.parse import quote, urlencode, urlparse
 from xml.etree import ElementTree
 
 import httpx
@@ -79,8 +84,29 @@ class CrawlerCrossrefService:
 
 
 class ArxivCrawlerService:
+    # arXiv's API terms ask for one request every three seconds. Bursts are
+    # refused with HTTP 406 rather than 429, which reads like a bad request but
+    # is throttling: back-to-back submission crawls hit it on every call.
+    MIN_INTERVAL_SECONDS = 3.0
+    _locks: dict[int, asyncio.Lock] = {}
+    _last_request_at = 0.0
+
     @classmethod
     async def search(cls, query: str, limit: int = 5) -> list[dict]:
+        # One lock per event loop: the submission crawl runs under its own
+        # asyncio.run(), and a Lock cannot be shared across loops.
+        lock = cls._locks.setdefault(id(asyncio.get_running_loop()), asyncio.Lock())
+        async with lock:
+            wait = cls._last_request_at + cls.MIN_INTERVAL_SECONDS - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            try:
+                return await cls._search(query, limit)
+            finally:
+                cls._last_request_at = time.monotonic()
+
+    @classmethod
+    async def _search(cls, query: str, limit: int) -> list[dict]:
         params = {
             "search_query": f"all:{query}",
             "start": "0",
@@ -88,21 +114,33 @@ class ArxivCrawlerService:
             "sortBy": "relevance",
             "sortOrder": "descending",
         }
+        url = f"{settings.arxiv_base_url}?{urlencode(params)}"
         try:
-            async with httpx.AsyncClient(timeout=settings.crawler_request_timeout_seconds) as client:
-                response = await client.get(
-                    settings.arxiv_base_url,
-                    params=params,
-                    headers={"User-Agent": settings.crawler_user_agent},
-                )
-            if response.status_code != 200:
-                logger.warning("arXiv crawler search returned HTTP %s", response.status_code)
+            status, body = await asyncio.to_thread(_fetch_arxiv, url)
+            if status != 200:
+                logger.warning("arXiv crawler search returned HTTP %s", status)
                 return []
-            return _papers_from_arxiv_feed(response.text, limit)
+            return _papers_from_arxiv_feed(body, limit)
         except Exception as exc:
             logger.error("arXiv crawler search failed for %r: %s", query, exc)
             return []
 
+
+def _fetch_arxiv(url: str) -> tuple[int, str]:
+    """Fetch from arXiv with the standard library, not httpx.
+
+    arXiv's front end answers every httpx request with an empty HTTP 406 while
+    urllib, http.client and curl get 200 for the same URL and headers (checked
+    2026-09-25; the difference sits below the request bytes, which are
+    identical). The export API is unauthenticated, so there is nothing httpx
+    offers here that urllib does not.
+    """
+    request = urllib.request.Request(url, headers={"User-Agent": settings.crawler_user_agent})
+    try:
+        with urllib.request.urlopen(request, timeout=settings.crawler_request_timeout_seconds) as response:
+            return response.status, response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        return exc.code, ""
 
 class OpenAlexCrawlerService:
     @classmethod
@@ -301,6 +339,52 @@ class IEEECrawlerService:
             return []
 
 
+class SpringerCrawlerService:
+    """Springer Nature Meta API: metadata for Springer, Nature and BMC works."""
+
+    @classmethod
+    async def search(cls, query: str, limit: int = 5) -> list[dict]:
+        if not settings.springer_api_key:
+            logger.info("Springer Nature crawler disabled because SPRINGER_API_KEY is not configured")
+            return []
+
+        params = {"q": f'title:"{query}"', "p": str(limit), "api_key": settings.springer_api_key}
+        try:
+            async with httpx.AsyncClient(timeout=settings.crawler_request_timeout_seconds) as client:
+                response = await client.get(
+                    "https://api.springernature.com/meta/v2/json",
+                    params=params,
+                    headers={"User-Agent": settings.crawler_user_agent},
+                )
+            if response.status_code != 200:
+                logger.warning("Springer Nature crawler returned HTTP %s", response.status_code)
+                return []
+            return [_paper_from_springer_record(record) for record in response.json().get("records", [])[:limit]]
+        except Exception as exc:
+            logger.error("Springer Nature crawler failed for %r: %s", query, exc)
+            return []
+
+
+def _paper_from_springer_record(record: dict) -> dict:
+    doi = record.get("doi") or ""
+    urls = record.get("url") or []
+    pdf_url = next((u.get("value") for u in urls if u.get("format") == "pdf"), None)
+    landing = next((u.get("value") for u in urls if u.get("format") == "html"), None)
+    year = (record.get("publicationDate") or "")[:4]
+    return {
+        "source_db": "Springer Nature",
+        "doi": doi,
+        "title": record.get("title", ""),
+        "authors": [c.get("creator", "") for c in record.get("creators", []) if c.get("creator")],
+        "journal_conference": record.get("publicationName"),
+        "year": int(year) if year.isdigit() else None,
+        # Only an explicit PDF link is a full-text candidate; open access is not implied.
+        "pdf_url": pdf_url if record.get("openaccess") == "true" else None,
+        "oa_status": "open" if record.get("openaccess") == "true" else None,
+        "landing_page_url": landing or (f"https://doi.org/{doi}" if doi else None),
+    }
+
+
 class GoogleScholarCrawlerService:
     @classmethod
     async def search(cls, query: str, limit: int = 5) -> list[dict]:
@@ -329,22 +413,71 @@ class GoogleScholarCrawlerService:
                 info = paper.get("publication_info", {})
                 authors = [author.get("name", "") for author in info.get("authors", []) if author.get("name")]
                 resources = paper.get("resources") or []
+                pdf_url = resources[0].get("link") if resources else None
+                summary = info.get("summary") or ""
+                year = re.search(r"\b(19|20)\d{2}\b", summary)
                 papers.append(
                     {
                         "source_db": "Google Scholar (SerpAPI)",
-                        "doi": paper.get("doi", ""),
+                        # Scholar returns no DOI; an empty value is honest, a guess is not.
+                        "doi": "",
                         "title": paper.get("title", ""),
                         "authors": authors,
-                        "journal_conference": (info.get("summary") or "Scholarly Publication").split("-")[-1].strip(),
-                        "year": int(paper.get("year") or 2024),
-                        "pdf_url": resources[0].get("link") if resources else None,
+                        "journal_conference": summary.split(" - ")[-1].strip() or None,
+                        # Previously defaulted to 2024 when absent, inventing a year.
+                        "year": int(year.group(0)) if year else None,
+                        "pdf_url": pdf_url,
+                        "landing_page_url": paper.get("link"),
                         "quartile_index": None,
+                        "evidence_json": {"full_text_copy": classify_full_text_copy(pdf_url)},
                     }
                 )
             return papers
         except Exception as exc:
             logger.error("Google Scholar SerpAPI crawler failed for %r: %s", query, exc)
             return []
+
+
+# Hosts where the PDF is uploaded by an author or a user, not issued by the
+# publisher. The text may be a preprint, an accepted manuscript or the final
+# version, and nothing on the page proves which.
+AUTHOR_UPLOAD_HOSTS = {
+    "researchgate.net": "ResearchGate",
+    "academia.edu": "Academia.edu",
+}
+PREPRINT_HOSTS = {
+    "arxiv.org": "arXiv",
+    "biorxiv.org": "bioRxiv",
+    "medrxiv.org": "medRxiv",
+    "ssrn.com": "SSRN",
+    "osf.io": "OSF Preprints",
+}
+
+
+def classify_full_text_copy(url: str | None) -> dict | None:
+    """Say what kind of copy a full-text link points at, from its host alone.
+
+    Supervisors must not mistake an author-uploaded file for the version of
+    record: it can differ in wording, pagination and even findings.
+    """
+    if not url:
+        return None
+    host = (urlparse(url).hostname or "").lower().removeprefix("www.")
+
+    def matches(domain: str) -> bool:
+        return host == domain or host.endswith(f".{domain}")
+
+    for domain, name in AUTHOR_UPLOAD_HOSTS.items():
+        if matches(domain):
+            return {
+                "kind": "author_uploaded",
+                "host": name,
+                "label": f"Author-uploaded copy ({name}) - not the publisher's version of record",
+            }
+    for domain, name in PREPRINT_HOSTS.items():
+        if matches(domain):
+            return {"kind": "preprint", "host": name, "label": f"Preprint ({name}) - may differ from the published version"}
+    return {"kind": "other", "host": host, "label": f"Full text hosted at {host} - version not confirmed"}
 
 
 class PdfLinkParser(HTMLParser):

@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import secrets
 import hmac
 import json
 import time
@@ -102,6 +103,29 @@ def verify_session_token(token: str, now: int | None = None) -> dict:
         return payload
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise ValueError("invalid session token") from exc
+
+
+DEFAULT_PBKDF2_ITERATIONS = 260_000
+
+
+def hash_password(password: str, *, iterations: int = DEFAULT_PBKDF2_ITERATIONS) -> str:
+    """Encode a password in the same pbkdf2_sha256 format verify_password reads.
+
+    The seeded demo accounts carry hashes generated offline in migration 008, so
+    until now nothing in the application produced one. Tests need to create users
+    they can actually sign in as, and inventing a second hash format for that
+    would let the test path drift from the real one.
+    """
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    return "$".join(
+        [
+            "pbkdf2_sha256",
+            str(iterations),
+            base64.b64encode(salt).decode("ascii"),
+            base64.b64encode(digest).decode("ascii"),
+        ]
+    )
 
 
 def verify_password(password: str, password_hash: str) -> bool:

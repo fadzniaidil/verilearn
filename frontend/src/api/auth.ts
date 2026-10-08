@@ -1,3 +1,4 @@
+import { readApiError } from './errors'
 export type UserRole =
   | 'student'
   | 'supervisor'
@@ -32,8 +33,7 @@ export async function login(
   })
 
   if (!response.ok) {
-    const message = await response.text()
-    throw new Error(message || `Login failed with status ${response.status}`)
+    throw new Error(await readApiError(response, `Login failed with status ${response.status}`))
   }
 
   return response.json() as Promise<AuthSession>

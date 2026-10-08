@@ -29,6 +29,9 @@ export function SupervisorDashboardPanel({
   const outcomes = supervisorDashboard?.decision_outcomes ?? []
   const confidence = supervisorDashboard?.confidence_by_decision ?? []
   const issues = supervisorDashboard?.common_issues ?? []
+  const verdicts = supervisorDashboard?.reference_verdict_totals
+  const accuracy = supervisorDashboard?.reference_check_accuracy ?? []
+  const calibration = supervisorDashboard?.routing_calibration ?? []
 
   return (
     <section className="rounded-[var(--r-md)] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--shadow-1)]">
@@ -109,6 +112,74 @@ export function SupervisorDashboardPanel({
               key: row.decision_type,
               label: row.decision_type.replaceAll('_', ' '),
               value: `${Math.round(row.average_confidence * 100)}% · ${row.count}`,
+            }))}
+          />
+          {verdicts && (
+            <section className="mt-5" aria-labelledby="check-accuracy-heading">
+              <h3
+                className="font-[family-name:var(--font-mono)] text-[0.68rem] uppercase tracking-[0.06em] text-[var(--text-3)]"
+                id="check-accuracy-heading"
+              >
+                Were the automated checks right?
+              </h3>
+              {verdicts.judged === 0 ? (
+                <p className="mt-2 text-sm text-[var(--text-2)]">
+                  No reference has been individually judged yet, so there is nothing to measure.
+                  {verdicts.unjudged > 0 && ` ${verdicts.unjudged} reference${verdicts.unjudged === 1 ? '' : 's'} in decided drafts went unchecked by a human.`}
+                </p>
+              ) : (
+                <>
+                  {/* Counts lead, the rate follows. Over a handful of verdicts a
+                      percentage reads as far more settled than it is. */}
+                  <p className="mt-2 text-sm text-[var(--text)]">
+                    <strong>
+                      {verdicts.agree} agreed · {verdicts.disagree} disagreed · {verdicts.unsure} unsure
+                    </strong>
+                    {verdicts.agreement_rate !== null && (
+                      <span className="text-[var(--text-2)]">
+                        {' '}— {Math.round(verdicts.agreement_rate * 100)}% agreement over the{' '}
+                        {verdicts.agree + verdicts.disagree} that took a side
+                      </span>
+                    )}
+                  </p>
+                  {/* Unchecked references are stated, not hidden. Treating silence
+                      as agreement is the false confidence this product exists to
+                      prevent. */}
+                  <p className="mt-1 text-xs text-[var(--text-3)]">
+                    {verdicts.unjudged === 0
+                      ? 'Every reference in a decided draft has been judged.'
+                      : `${verdicts.unjudged} reference${verdicts.unjudged === 1 ? '' : 's'} in decided drafts have no human verdict. They are not counted as agreement.`}
+                  </p>
+                  <BreakdownList
+                    heading="By what the check said"
+                    empty="No verdicts recorded yet."
+                    rows={accuracy.map((row) => ({
+                      key: `${row.assessed_source}-${row.assessed_status}`,
+                      label: `${row.assessed_status?.replaceAll('_', ' ') ?? 'no check'}${
+                        row.assessed_source === 'ai_plausibility' ? ' (AI)' : ''
+                      }`,
+                      value:
+                        row.agreement_rate === null
+                          ? `${row.judged} judged`
+                          : `${row.agree}/${row.agree + row.disagree} agreed`,
+                    }))}
+                  />
+                </>
+              )}
+            </section>
+          )}
+          <BreakdownList
+            heading="Does confidence predict anything?"
+            empty="No decisions recorded yet."
+            rows={calibration.map((band) => ({
+              key: band.band,
+              label: band.band,
+              /* An empty band still shows, so thin evidence is visible rather
+                 than mistaken for a range that never caused trouble. */
+              value:
+                band.decisions === 0
+                  ? 'no decisions'
+                  : `${band.overridden}/${band.decisions} approved despite routing`,
             }))}
           />
           <BreakdownList

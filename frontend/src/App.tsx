@@ -1,19 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 
-import {
-  assignStudentToSupervisor,
-  fetchResearchLibraryCandidates,
-  fetchResearchLibraryPapers,
-  ingestCrawlerPaper,
-  ingestResearchPaperContent,
-  fetchResearchPaperMarkdown,
-  type ResearchLibraryCandidate,
-  type ResearchLibraryPaper,
-} from './api/admin'
 import { login, type AuthSession, type UserRole } from './api/auth'
 import { fetchStudentFeedback, type StudentFeedbackDetail } from './api/feedback'
 import { fetchThesisKnowledgeGraph, type ThesisKnowledgeGraph } from './api/secondBrain'
-import { fetchMarkdownPaperContent, fetchMarkdownPapers, type MarkdownPaperSummary } from './api/markdownPapers'
+import {
+  fetchMarkdownPaperContent,
+  fetchMarkdownPapers,
+  markdownPaperPdfUrl,
+  type MarkdownPaperSummary,
+} from './api/markdownPapers'
 import {
   fetchReviewQueue,
   fetchReviewQueueDetail,
@@ -22,6 +17,7 @@ import {
   type ReviewQueueDetail,
   type ReviewQueueSummary,
 } from './api/review'
+import { fetchVersionComparison, type VersionComparison } from './api/versions'
 import {
   analyzeSubmission,
   analyzeSubmissionClaims,
@@ -29,11 +25,13 @@ import {
   createSubmission,
   fetchSubmissionAnalysis,
   fetchThesisVersionMarkdown,
+  runAIVerification,
   scoreSubmission,
   type ParsedDocumentDetail,
   type ClaimAnalysisRun,
   type ScoringResult,
   type SubmissionDetail,
+  type VerificationRunResult,
   uploadThesisVersion,
   verifySubmissionReferences,
 } from './api/submissions'
@@ -54,6 +52,7 @@ import { statusClasses } from './constants/status'
 import { useHealthCheck } from './hooks/useHealthCheck'
 import { createNavigationItem, fetchNavigationItems, updateNavigationItem, type NavigationItem, type NavigationItemInput } from './api/navigation'
 import { ProjectLogo } from './components/ProjectLogo'
+import { NavigationIcon } from './components/NavigationIcon'
 import { AppFooter } from './components/AppFooter'
 import { MarkdownDocument } from './components/MarkdownDocument'
 import { LoginPage } from './pages/LoginPage'
@@ -66,10 +65,8 @@ import { CoordinatorPage } from './pages/CoordinatorPage'
 import { MenuManagementPage } from './pages/MenuManagementPage'
 import { ResearchPapersPage } from './pages/ResearchPapersPage'
 import {
-  initialAssignmentForm,
   initialDecisionForm,
   initialForm,
-  type AssignmentFormState,
   type DecisionFormState,
   type FormState,
   type PageKey,
@@ -103,6 +100,7 @@ function App() {
   const [reviewQueue, setReviewQueue] = useState<ReviewQueueSummary[]>([])
   const [reviewDetail, setReviewDetail] = useState<ReviewQueueDetail | null>(null)
   const [studentFeedback, setStudentFeedback] = useState<StudentFeedbackDetail[]>([])
+  const [verificationRun, setVerificationRun] = useState<VerificationRunResult | null>(null)
   const [assignedSupervisors, setAssignedSupervisors] = useState<AssignedSupervisor[]>([])
   const [supervisorDashboard, setSupervisorDashboard] = useState<SupervisorDashboard | null>(
     null,
@@ -111,9 +109,9 @@ function App() {
   const [thesisKnowledgeGraph, setThesisKnowledgeGraph] = useState<ThesisKnowledgeGraph | null>(null)
   const [dashboardSupervisorId, setDashboardSupervisorId] = useState('')
   const [decisionForm, setDecisionForm] = useState<DecisionFormState>(initialDecisionForm)
-  const [assignmentForm, setAssignmentForm] = useState<AssignmentFormState>(
-    initialAssignmentForm,
-  )
+  /* What the latest revision changed. Derived server-side on read, so this holds
+     no state of its own beyond the last response. */
+  const [versionComparison, setVersionComparison] = useState<VersionComparison | null>(null)
   const [isCreating, setIsCreating] = useState(false)
   const [isUploading, setIsUploading] = useState(false)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
@@ -128,18 +126,16 @@ function App() {
   const [isLoadingEvidenceWorkspace, setIsLoadingEvidenceWorkspace] = useState(false)
   const [isLoadingThesisKnowledgeGraph, setIsLoadingThesisKnowledgeGraph] = useState(false)
   const [isLoadingDashboard, setIsLoadingDashboard] = useState(false)
-  const [isAssigningSupervisor, setIsAssigningSupervisor] = useState(false)
-  const [researchLibraryCandidates, setResearchLibraryCandidates] = useState<ResearchLibraryCandidate[]>([])
-  const [researchLibraryPapers, setResearchLibraryPapers] = useState<ResearchLibraryPaper[]>([])
-  const [isLoadingResearchLibrary, setIsLoadingResearchLibrary] = useState(false)
-  const [ingestingCrawlerPaperId, setIngestingCrawlerPaperId] = useState<string | null>(null)
   const [markdownPapers, setMarkdownPapers] = useState<MarkdownPaperSummary[]>([])
   const [isLoadingMarkdownPapers, setIsLoadingMarkdownPapers] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [markdownPreview, setMarkdownPreview] = useState<{
     title: string
     content: string
+    // Set only for research papers whose original PDF exists in the vault.
+    paperId?: string
   } | null>(null)
+  const [previewMode, setPreviewMode] = useState<'pdf' | 'markdown'>('pdf')
 
   const permissions = useMemo(() => new Set(session?.permissions ?? []), [session])
   const can = useCallback((permission: string) => permissions.has(permission), [permissions])
@@ -176,6 +172,7 @@ function App() {
 
   const navigateTo = useCallback((item: NavigationItem, replace = false) => {
     setActivePage(item.page_key as PageKey)
+    if (window.matchMedia('(max-width: 900px)').matches) setIsSidebarCollapsed(true)
     window.history[replace ? 'replaceState' : 'pushState']({ pageKey: item.page_key }, '', item.route)
   }, [])
 
@@ -297,12 +294,41 @@ function App() {
       setLatestAnalysis(null)
       setClaimAnalysis(null)
       setScoringResult(null)
+      setVerificationRun(null)
       setSelectedFile(null)
       setMessage('Thesis version uploaded successfully.')
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Upload failed')
     } finally {
       setIsUploading(false)
+    }
+  }
+
+  /* Stage 02 of the cycle as one action. The per-stage handlers below stay for
+     re-running a single step; this is the one a student is meant to press. */
+  async function handleRunVerification() {
+    if (!submission) return
+    setIsAnalyzing(true)
+    setMessage('AI verification running: parsing, reference checks, and claim analysis.')
+    try {
+      const run = await runAIVerification(submission.id)
+      setVerificationRun(run)
+      setLatestAnalysis(run.parsed_document)
+      setClaimAnalysis(run.claim_analysis)
+      setScoringResult(run.scoring)
+      await handleLoadStudentSubmissions()
+      const flagged = run.summary.references_likely_fabricated
+      setMessage(
+        run.stages_failed.length > 0
+          ? 'AI verification finished with gaps. Some checks did not run, so a supervisor must review this draft.'
+          : flagged > 0
+            ? `AI verification complete. ${flagged} reference${flagged === 1 ? '' : 's'} may not exist — your supervisor will review them.`
+            : `AI verification complete. ${run.summary.references_total} references and ${run.summary.claims_total} claims checked.`,
+      )
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'AI verification failed')
+    } finally {
+      setIsAnalyzing(false)
     }
   }
 
@@ -410,11 +436,53 @@ function App() {
     }
   }
 
+  /* Loaded whenever a submission comes into focus, on either side of the
+     review. A repeated issue only exists across versions, so it cannot be read
+     off the draft in front of you. */
+  async function loadVersionComparison(submissionId: string) {
+    try {
+      setVersionComparison(await fetchVersionComparison(submissionId))
+    } catch {
+      // A comparison is supporting context, not the task. Failing to load it
+      // must not take down the page the reviewer came for.
+      setVersionComparison(null)
+    }
+  }
+
+  /* Keep the comparison in step with whichever submission is in focus. An
+     effect rather than a call at each setSubmission site: the submission is set
+     from six places, and one of them forgetting would leave a stale comparison
+     on screen describing a different thesis.
+
+     `cancelled` matters here: switching submissions quickly starts two requests,
+     and without it the slower one can land last and show the wrong thesis's
+     comparison. */
+  const focusedSubmissionId = submission?.id ?? null
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      if (!focusedSubmissionId) {
+        if (!cancelled) setVersionComparison(null)
+        return
+      }
+      try {
+        const comparison = await fetchVersionComparison(focusedSubmissionId)
+        if (!cancelled) setVersionComparison(comparison)
+      } catch {
+        if (!cancelled) setVersionComparison(null)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [focusedSubmissionId])
+
   async function handleOpenReview(itemId: string) {
     setMessage(null)
     try {
       const detail = await fetchReviewQueueDetail(itemId)
       setReviewDetail(detail)
+      void loadVersionComparison(detail.item.submission_id)
       if (session?.user.role === 'examiner') void handleOpenThesisKnowledgeGraph(detail.item.submission_id)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Review detail failed')
@@ -435,22 +503,6 @@ function App() {
     }
   }
 
-  async function handleLoadResearchLibrary() {
-    setIsLoadingResearchLibrary(true)
-    try {
-      const [candidates, papers] = await Promise.all([
-        fetchResearchLibraryCandidates(),
-        fetchResearchLibraryPapers(),
-      ])
-      setResearchLibraryCandidates(candidates)
-      setResearchLibraryPapers(papers)
-      setMessage('Research library loaded.')
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Research library load failed')
-    } finally {
-      setIsLoadingResearchLibrary(false)
-    }
-  }
 
   async function handleLoadMarkdownPapers() {
     setIsLoadingMarkdownPapers(true)
@@ -465,45 +517,29 @@ function App() {
 
   async function handleOpenMarkdownPaper(paper: MarkdownPaperSummary) {
     try {
-      setMarkdownPreview({ title: paper.title, content: await fetchMarkdownPaperContent(paper.id) })
+      setMarkdownPreview({
+        title: paper.title,
+        content: await fetchMarkdownPaperContent(paper.id),
+        paperId: paper.pdf_available ? paper.id : undefined,
+      })
+      // The original is the authoritative copy; the Markdown is a conversion.
+      setPreviewMode(paper.pdf_available ? 'pdf' : 'markdown')
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Paper failed to open')
     }
   }
 
-  async function handleIngestCrawlerPaper(crawlerPaperId: string) {
-    setIngestingCrawlerPaperId(crawlerPaperId)
-    try {
-      const paper = await ingestCrawlerPaper(crawlerPaperId)
-      await handleLoadResearchLibrary()
-      setMessage(`Ingested into second brain: ${paper.title}`)
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Crawler paper ingestion failed')
-    } finally {
-      setIngestingCrawlerPaperId(null)
-    }
-  }
 
-  async function handleIngestPaperContent(paperId: string) {
-    setIngestingCrawlerPaperId(paperId)
-    try {
-      const content = await ingestResearchPaperContent(paperId)
-      await handleLoadResearchLibrary()
-      setMessage(`Paper content ${content.extraction_status}: version ${content.version_number}.`)
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Paper content ingestion failed')
-    } finally {
-      setIngestingCrawlerPaperId(null)
-    }
-  }
 
-  async function handleOpenPaperMarkdown(paperId: string, artifactId: string) {
+
+  /* Used after a rubric correction: the panel writes through its own call, so
+     the open case has to be re-read for the new figure to appear. */
+  async function handleReloadReviewDetail() {
+    if (!reviewDetail) return
     try {
-      const content = await fetchResearchPaperMarkdown(paperId, artifactId)
-      const paper = researchLibraryPapers.find((candidate) => candidate.id === paperId)
-      setMarkdownPreview({ title: paper?.title ?? 'Research paper', content })
+      setReviewDetail(await fetchReviewQueueDetail(reviewDetail.item.id))
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Paper Markdown load failed')
+      setMessage(error instanceof Error ? error.message : 'Could not reload the case')
     }
   }
 
@@ -517,6 +553,9 @@ function App() {
         comments: decisionForm.comments || undefined,
         supervisor_name: decisionForm.supervisor_name || session?.user.name,
         supervisor_email: decisionForm.supervisor_email || session?.user.email,
+        reference_verdicts: Object.entries(decisionForm.referenceVerdicts).map(
+          ([reference_id, verdict]) => ({ reference_id, verdict }),
+        ),
       })
       const refreshed = await fetchReviewQueueDetail(reviewDetail.item.id)
       setReviewDetail(refreshed)
@@ -693,23 +732,6 @@ function App() {
     }
   }
 
-  async function handleAssignStudentSupervisor(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setIsAssigningSupervisor(true)
-    setMessage(null)
-    try {
-      const assignment = await assignStudentToSupervisor({
-        ...assignmentForm,
-        assigned_by_username: session?.user.username,
-      })
-      setMessage(`${assignment.student_name} assigned to ${assignment.supervisor_name}.`)
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Assignment failed')
-    } finally {
-      setIsAssigningSupervisor(false)
-    }
-  }
-
   async function handleLoadAllNavigation() {
     try {
       await loadNavigation(session?.user.role ?? 'admin', true)
@@ -752,17 +774,31 @@ function App() {
     high: reviewQueue.filter((item) => item.risk_level === 'high').length,
     medium: reviewQueue.filter((item) => item.risk_level === 'medium').length,
   }
+  const currentNavigationItem = navItems.find((item) => item.page_key === activePage)
 
   return (
-    <main className={`g-sidenav-show app-shell min-vh-100 ${isSidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
-      <aside className="sidenav app-sidenav" aria-label="Primary navigation">
-        <div className="sidenav-header px-3 pt-3">
+    <main className={`g-sidenav-show app-shell min-vh-100 ${isSidebarCollapsed ? 'sidebar-collapsed' : ''}`} onKeyDown={(event) => {
+      if (event.key === 'Escape' && !isSidebarCollapsed && window.matchMedia('(max-width: 900px)').matches) {
+        setIsSidebarCollapsed(true)
+        document.getElementById('mobile-menu-toggle')?.focus()
+      }
+    }}>
+      <a className="skip-link" href="#app-main">Skip to workspace</a>
+      {!isSidebarCollapsed && <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setIsSidebarCollapsed(true)} />}
+      <aside id="primary-navigation" className="sidenav app-sidenav" aria-label="Primary navigation">
+        <div className="sidenav-header">
           <div className="sidenav-brand">
             <ProjectLogo compact={isSidebarCollapsed} />
           </div>
         </div>
-        {!isSidebarCollapsed && <p className="sidebar-role">{roleLabels[session.user.role]}</p>}
+        {!isSidebarCollapsed && (
+          <div className="sidebar-context">
+            <p className="sidebar-context-label">Your workspace</p>
+            <p className="sidebar-role">{roleLabels[session.user.role]}</p>
+          </div>
+        )}
         <div className="sidebar-navigation">
+          {!isSidebarCollapsed && <p className="sidebar-section-label">Navigate</p>}
           <ul className="navbar-nav">
             {navItems.map((item) => (
               <li className="nav-item" key={item.id}>
@@ -776,7 +812,7 @@ function App() {
                   aria-label={isSidebarCollapsed ? item.label : undefined}
                   aria-current={activePage === item.page_key ? 'page' : undefined}
                 >
-                  <span className="nav-icon" aria-hidden="true">{item.label.slice(0, 1)}</span>
+                  <span className="nav-icon" aria-hidden="true"><NavigationIcon page={item.page_key} /></span>
                   {!isSidebarCollapsed && <span className="nav-link-text">{item.label}</span>}
                 </button>
               </li>
@@ -788,19 +824,28 @@ function App() {
         </button>
       </aside>
 
-      <section className="main-content position-relative max-height-vh-100 h-100 border-radius-lg">
+      <section id="app-main" className="main-content position-relative max-height-vh-100 h-100 border-radius-lg" tabIndex={-1}>
         <nav className="app-topbar">
           <div className="topbar-identity">
-            <button className="mobile-menu-button" type="button" onClick={() => setIsSidebarCollapsed((value) => !value)} aria-label="Toggle menu">☰</button>
+            <button id="mobile-menu-toggle" className="mobile-menu-button" type="button" onClick={() => setIsSidebarCollapsed((value) => !value)} aria-label="Toggle menu" aria-expanded={!isSidebarCollapsed} aria-controls="primary-navigation">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+            </button>
             <div>
-              <p className="text-xs text-secondary mb-0">{navItems.find((item) => item.page_key === activePage)?.label ?? 'Workspace'}</p>
-              <h1 className="h5 mb-0">{session.user.name}</h1>
+              <p className="topbar-breadcrumb">{roleLabels[session.user.role]} <span aria-hidden> / </span> {currentNavigationItem?.label ?? 'Workspace'}</p>
+              <h1 className="h5 mb-0">{currentNavigationItem?.label ?? 'Workspace'}</h1>
             </div>
           </div>
-            <div className="topbar-actions">
-              <span className={statusClasses[apiState.status]}>{apiState.status}</span>
+          <div className="topbar-actions">
+              <span className={`${statusClasses[apiState.status]} topbar-status`}>{apiState.status}</span>
+              <div className="topbar-user" aria-label={`Signed in as ${session.user.name}`}>
+                <span className="topbar-avatar" aria-hidden>{session.user.name.slice(0, 1)}</span>
+                <span className="topbar-user-copy">
+                  <strong>{session.user.name}</strong>
+                  <span>{roleLabels[session.user.role]}</span>
+                </span>
+              </div>
               <button
-                className="btn btn-outline-primary btn-sm mb-0"
+                className="topbar-signout"
                 type="button"
                 onClick={() => {
                   setSession(null)
@@ -836,6 +881,7 @@ function App() {
 
           {activePage === 'student' && can('submission:create') && (
             <StudentPage
+              versionComparison={versionComparison}
               form={form}
               setForm={setForm}
               submission={submission}
@@ -857,6 +903,8 @@ function App() {
               isLoadingStudentSubmissions={isLoadingStudentSubmissions}
               onCreateSubmission={handleCreateSubmission}
               onUpload={handleUpload}
+              verificationRun={verificationRun}
+              onRunVerification={handleRunVerification}
               onAnalyze={handleAnalyze}
               onRefreshAnalysis={handleRefreshAnalysis}
               onVerifyReferences={handleVerifyReferences}
@@ -868,7 +916,10 @@ function App() {
               onLoadFeedback={() => void handleLoadFeedback()}
               onLoadAssignedSupervisors={() => void handleLoadAssignedSupervisors()}
               onLoadStudentSubmissions={() => void handleLoadStudentSubmissions()}
-              onSelectSubmission={setSubmission}
+              onSelectSubmission={(next) => {
+                setSubmission(next)
+                setVerificationRun(null)
+              }}
               onOpenMarkdown={handleOpenMarkdown}
               onConvertMarkdown={handleConvertMarkdown}
               thesisKnowledgeGraph={thesisKnowledgeGraph}
@@ -899,6 +950,8 @@ function App() {
               onRefreshQueue={handleRefreshQueue}
               onOpenReview={handleOpenReview}
               onSubmitDecision={handleSubmitDecision}
+              onReloadDetail={handleReloadReviewDetail}
+              versionComparison={versionComparison}
               onLoadDashboard={handleLoadDashboard}
               onLoadSupervisorSubmissions={() => void handleLoadSupervisorSubmissions()}
               onOpenEvidenceWorkspace={handleOpenEvidenceWorkspace}
@@ -920,21 +973,7 @@ function App() {
           )}
 
           {activePage === 'admin' && can('users:manage') && (
-            <AdminPage
-              session={session}
-              assignmentForm={assignmentForm}
-              setAssignmentForm={setAssignmentForm}
-              isAssigningSupervisor={isAssigningSupervisor}
-              onAssignStudentSupervisor={handleAssignStudentSupervisor}
-              researchLibraryCandidates={researchLibraryCandidates}
-              researchLibraryPapers={researchLibraryPapers}
-              isLoadingResearchLibrary={isLoadingResearchLibrary}
-              ingestingCrawlerPaperId={ingestingCrawlerPaperId}
-              onLoadResearchLibrary={handleLoadResearchLibrary}
-              onIngestCrawlerPaper={handleIngestCrawlerPaper}
-              onIngestPaperContent={handleIngestPaperContent}
-              onOpenPaperMarkdown={handleOpenPaperMarkdown}
-            />
+            <AdminPage session={session} />
           )}
 
           {activePage === 'examiner' && can('rubric:view') && (
@@ -971,10 +1010,33 @@ function App() {
               <div className="markdown-modal-header">
                 <div>
                   <p className="text-xs text-uppercase text-secondary font-weight-bold mb-1">
-                    Markdown review copy
+                    {markdownPreview.paperId && previewMode === 'pdf' ? 'Original paper' : 'Markdown review copy'}
                   </p>
                   <h2 className="h5 mb-0">{markdownPreview.title}</h2>
                 </div>
+                {markdownPreview.paperId && (
+                  <div className="markdown-modal-actions">
+                    <div className="markdown-modal-toggle" role="group" aria-label="Paper view">
+                      {(['pdf', 'markdown'] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          aria-pressed={previewMode === mode}
+                          onClick={() => setPreviewMode(mode)}
+                        >
+                          {mode === 'pdf' ? 'PDF' : 'Markdown'}
+                        </button>
+                      ))}
+                    </div>
+                    <a
+                      className="btn btn-outline-dark btn-sm mb-0"
+                      href={markdownPaperPdfUrl(markdownPreview.paperId, true)}
+                      download
+                    >
+                      Download PDF
+                    </a>
+                  </div>
+                )}
                 <button
                   className="btn btn-outline-dark btn-sm mb-0"
                   type="button"
@@ -983,7 +1045,15 @@ function App() {
                   Close
                 </button>
               </div>
-              <article className="markdown-preview"><MarkdownDocument content={markdownPreview.content} /></article>
+              {markdownPreview.paperId && previewMode === 'pdf' ? (
+                <iframe
+                  className="markdown-modal-pdf"
+                  src={markdownPaperPdfUrl(markdownPreview.paperId)}
+                  title={`Original PDF: ${markdownPreview.title}`}
+                />
+              ) : (
+                <article className="markdown-preview"><MarkdownDocument content={markdownPreview.content} /></article>
+              )}
             </div>
           </div>
         )}

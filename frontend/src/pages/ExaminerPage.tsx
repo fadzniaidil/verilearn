@@ -28,16 +28,19 @@ export function ExaminerPage(props: {
           </p>
         }
       />
+      {/* Same shape as the supervisor screen: pick a case from the table, read
+          its evidence full width beneath. */}
+      <div className="mb-5">
+        <ReviewQueueList
+          items={props.reviewQueue}
+          isLoading={props.isLoadingQueue}
+          onRefresh={props.onRefreshQueue}
+          onOpen={props.onOpenReview}
+          openItemId={props.reviewDetail?.item.id ?? null}
+        />
+      </div>
       <div className="grid gap-5 lg:grid-cols-12">
-        <div className="lg:col-span-4">
-          <ReviewQueueList
-            items={props.reviewQueue}
-            isLoading={props.isLoadingQueue}
-            onRefresh={props.onRefreshQueue}
-            onOpen={props.onOpenReview}
-          />
-        </div>
-        <div className="lg:col-span-8">
+        <div className="lg:col-span-12">
           {(props.thesisKnowledgeGraph || props.isLoadingThesisKnowledgeGraph) && (
             <div className="mb-4">
               <ThesisKnowledgeGraphPanel graph={props.thesisKnowledgeGraph} isLoading={props.isLoadingThesisKnowledgeGraph} onClose={props.onCloseThesisKnowledgeGraph} />

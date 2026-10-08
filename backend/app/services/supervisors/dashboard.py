@@ -5,7 +5,20 @@ from app.schemas.supervisors import (
     ConfidenceOutcomeMetric,
     CountMetric,
     ExpertFeedbackDatum,
+    ReferenceCheckAccuracy,
+    ReferenceVerdictTotals,
+    RoutingCalibrationBand,
     SupervisorDashboard,
+)
+
+# Confidence bands for calibration. Boundaries are the routing threshold
+# (HIGH_CONFIDENCE_THRESHOLD) and the midpoints either side of it, so the band a
+# case falls in relates to the decision the system actually made about it.
+CONFIDENCE_BANDS = (
+    ("below 0.40", 0.0, 0.40),
+    ("0.40-0.62", 0.40, 0.62),
+    ("0.62-0.82", 0.62, 0.82),
+    ("0.82 and above", 0.82, 1.01),
 )
 
 
@@ -70,8 +83,147 @@ def get_supervisor_dashboard(connection: Connection, supervisor_id: str) -> Supe
         decision_outcomes=_decision_outcomes(connection, supervisor_id),
         confidence_by_decision=_confidence_by_decision(connection, supervisor_id),
         common_issues=_common_issues(connection, supervisor_id),
+        reference_verdict_totals=_reference_verdict_totals(connection, supervisor_id),
+        reference_check_accuracy=_reference_check_accuracy(connection, supervisor_id),
+        routing_calibration=_routing_calibration(connection, supervisor_id),
         expert_feedback_dataset=_expert_feedback_dataset(connection, supervisor_id),
     )
+
+
+def _rate(agree: int, disagree: int) -> float | None:
+    """Agreement over the verdicts that actually took a side.
+
+    `unsure` is excluded from the denominator rather than counted against the
+    check: "not settled" is not the same as "wrong". None when nobody took a
+    side, because a rate over an empty denominator is not a measurement.
+    """
+    decided = agree + disagree
+    if decided == 0:
+        return None
+    return round(agree / decided, 3)
+
+
+def _reference_verdict_totals(connection: Connection, supervisor_id: str) -> ReferenceVerdictTotals:
+    """How much of this supervisor's automated checking has been human-confirmed.
+
+    `unjudged` counts references in drafts this supervisor decided on that carry
+    no verdict at all. It is reported beside the verdicts, never merged into
+    them - see the note on the schema.
+    """
+    row = connection.execute(
+        """
+        SELECT
+          COUNT(*) FILTER (WHERE v.verdict = 'agree') AS agree,
+          COUNT(*) FILTER (WHERE v.verdict = 'disagree') AS disagree,
+          COUNT(*) FILTER (WHERE v.verdict = 'unsure') AS unsure
+        FROM reference_review_verdicts v
+        JOIN expert_decisions ed ON ed.id = v.expert_decision_id
+        WHERE ed.supervisor_id = %s
+        """,
+        (supervisor_id,),
+    ).fetchone()
+    agree, disagree, unsure = row["agree"], row["disagree"], row["unsure"]
+
+    # Every reference in a decided draft is a reference that could have been
+    # judged. The gap between that and the verdict count is what has not been
+    # checked by a human.
+    reachable = connection.execute(
+        """
+        SELECT COUNT(DISTINCT dr.id) AS n
+        FROM expert_decisions ed
+        JOIN review_queue_items rqi ON rqi.id = ed.review_queue_item_id
+        JOIN document_references dr ON dr.parsed_document_id = rqi.parsed_document_id
+        WHERE ed.supervisor_id = %s
+        """,
+        (supervisor_id,),
+    ).fetchone()["n"]
+
+    judged = agree + disagree + unsure
+    return ReferenceVerdictTotals(
+        judged=judged,
+        unjudged=max(reachable - judged, 0),
+        agree=agree,
+        disagree=disagree,
+        unsure=unsure,
+        agreement_rate=_rate(agree, disagree),
+    )
+
+
+def _reference_check_accuracy(
+    connection: Connection, supervisor_id: str
+) -> list[ReferenceCheckAccuracy]:
+    """Agreement grouped by what the automated check said.
+
+    The assessed status is read from the verdict row rather than joined back to
+    reference_verifications: it was frozen at the moment of judgement, so this
+    stays correct after later runs add more verification rows.
+    """
+    rows = connection.execute(
+        """
+        SELECT
+          v.assessed_source,
+          v.assessed_status,
+          COUNT(*) FILTER (WHERE v.verdict = 'agree') AS agree,
+          COUNT(*) FILTER (WHERE v.verdict = 'disagree') AS disagree,
+          COUNT(*) FILTER (WHERE v.verdict = 'unsure') AS unsure
+        FROM reference_review_verdicts v
+        JOIN expert_decisions ed ON ed.id = v.expert_decision_id
+        WHERE ed.supervisor_id = %s
+        GROUP BY v.assessed_source, v.assessed_status
+        ORDER BY COUNT(*) DESC, v.assessed_source ASC, v.assessed_status ASC
+        """,
+        (supervisor_id,),
+    ).fetchall()
+    return [
+        ReferenceCheckAccuracy(
+            assessed_source=row["assessed_source"],
+            assessed_status=row["assessed_status"],
+            judged=row["agree"] + row["disagree"] + row["unsure"],
+            agree=row["agree"],
+            disagree=row["disagree"],
+            unsure=row["unsure"],
+            agreement_rate=_rate(row["agree"], row["disagree"]),
+        )
+        for row in rows
+    ]
+
+
+def _routing_calibration(
+    connection: Connection, supervisor_id: str
+) -> list[RoutingCalibrationBand]:
+    """Does the confidence figure predict anything?
+
+    Uses overrides_routing, which is already derived when a supervisor approves a
+    draft that routing sent for review. It needs no new data and it is the one
+    disagreement signal the system has always had and never aggregated.
+
+    Bands with no decisions are still returned, with a null rate: showing the
+    empty band is how a reader sees the evidence is thin rather than assuming
+    the range was fine.
+    """
+    rows = connection.execute(
+        """
+        SELECT ra.confidence, ed.overrides_routing
+        FROM expert_decisions ed
+        JOIN risk_assessments ra ON ra.id = ed.risk_assessment_id
+        WHERE ed.supervisor_id = %s
+        """,
+        (supervisor_id,),
+    ).fetchall()
+
+    bands = []
+    for label, lower, upper in CONFIDENCE_BANDS:
+        in_band = [row for row in rows if lower <= float(row["confidence"]) < upper]
+        overridden = sum(1 for row in in_band if row["overrides_routing"])
+        bands.append(
+            RoutingCalibrationBand(
+                band=label,
+                decisions=len(in_band),
+                overridden=overridden,
+                override_rate=round(overridden / len(in_band), 3) if in_band else None,
+            )
+        )
+    return bands
 
 
 def _risk_trends(connection: Connection, supervisor_id: str) -> list[CountMetric]:

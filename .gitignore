@@ -4,6 +4,8 @@ __pycache__/
 .pytest_cache/
 .venv/
 /storage/
+# Database dumps hold real student thesis content. Never commit them.
+/backend/backups/
 /backend/storage/*
 !/backend/storage/second-brain/
 /backend/storage/second-brain/*
@@ -23,3 +25,8 @@ dist/
 # OS/editor
 .DS_Store
 Thumbs.db
+
+# Knowledge-graph build artifacts (graphify). Regenerated on demand; the
+# extraction cache under graphify-out/cache is machine-local.
+graphify-out/
+brag-output*/

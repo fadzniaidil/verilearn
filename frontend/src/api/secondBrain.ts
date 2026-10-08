@@ -1,3 +1,4 @@
+import { readApiError } from './errors'
 export type KnowledgeGraphNode = {
   id: string
   node_type: 'thesis' | 'version' | 'claim' | 'citation' | 'reference' | 'research_paper' | 'verification'
@@ -34,8 +35,7 @@ export async function fetchThesisKnowledgeGraph(
     credentials: 'same-origin',
   })
   if (!response.ok) {
-    const body = await response.text()
-    throw new Error(body || `Knowledge graph request failed with status ${response.status}`)
+    throw new Error(await readApiError(response, `Knowledge graph request failed with status ${response.status}`))
   }
   return response.json() as Promise<ThesisKnowledgeGraph>
 }
