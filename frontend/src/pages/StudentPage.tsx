@@ -1,15 +1,23 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 
 import type { StudentFeedbackDetail } from '../api/feedback'
-import type { ClaimAnalysisRun, ParsedDocumentDetail, ScoringResult, SubmissionDetail } from '../api/submissions'
+import type {
+  ClaimAnalysisRun,
+  ParsedDocumentDetail,
+  ScoringResult,
+  SubmissionDetail,
+  VerificationRunResult,
+} from '../api/submissions'
 import type { AssignedSupervisor } from '../api/students'
 import { AssignedSupervisorPanel } from '../components/student/AssignedSupervisorPanel'
 import { CurrentSubmissionCard } from '../components/student/CurrentSubmissionCard'
+import { HallucinationRiskPanel } from '../components/student/HallucinationRiskPanel'
 import { NewSubmissionModal } from '../components/student/NewSubmissionModal'
 import { StudentDetailsPanel } from '../components/student/StudentDetailsPanel'
 import { StudentFeedbackPanel } from '../components/student/StudentFeedbackPanel'
 import { SubmissionsTable } from '../components/student/SubmissionsTable'
 import { SubmissionTimeline } from '../components/student/SubmissionTimeline'
+import { VersionComparisonPanel } from '../components/VersionComparisonPanel'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { StatTile } from '../components/StatTile'
@@ -59,6 +67,7 @@ function detailSteps(flow: SubmissionFlow) {
 }
 
 export function StudentPage(props: {
+  versionComparison: import('../api/versions').VersionComparison | null
   form: FormState
   setForm: (form: FormState) => void
   submission: SubmissionDetail | null
@@ -78,7 +87,9 @@ export function StudentPage(props: {
   isLoadingFeedback: boolean
   isLoadingAssignedSupervisors: boolean
   isLoadingStudentSubmissions: boolean
+  verificationRun: VerificationRunResult | null
   onCreateSubmission: (event: FormEvent<HTMLFormElement>) => Promise<boolean>
+  onRunVerification: () => void
   onUpload: () => void
   onAnalyze: () => void
   onRefreshAnalysis: () => void
@@ -121,9 +132,39 @@ export function StudentPage(props: {
   )
   const selectedFlow = flows.find((flow) => flow.submission.id === submission?.id) ?? null
 
+  /* The check runs on its own after an upload, so nothing the student does will
+     bring the result in. Without this the card would sit on "Checking now"
+     until they happened to reload, which is indistinguishable from a check that
+     never finished.
+
+     Polling stops the moment no version is mid-check, so a settled page makes
+     no requests. Five seconds is chosen against a run that takes twenty to
+     thirty: frequent enough to feel immediate, rare enough not to hammer the
+     API while the model works. */
+  const isChecking = studentSubmissions.some((entry) =>
+    entry.versions.some(
+      (version) =>
+        version.verification_state === 'queued' || version.verification_state === 'running',
+    ),
+  )
+
+  useEffect(() => {
+    if (!isChecking) return
+    const timer = window.setInterval(() => props.onLoadStudentSubmissions(), 5000)
+    return () => window.clearInterval(timer)
+    // `props.onLoadStudentSubmissions` is rebuilt every render on the parent, so
+    // depending on it would tear down and rebuild the interval each time and
+    // effectively never fire.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isChecking])
+
   const totalRevisions = flows.reduce((sum, flow) => sum + flow.revisionCount, 0)
   const awaitingStudent = flows.filter((flow) => flow.awaitingStudent).length
-  const inCycle = flows.filter((flow) => flow.isOpen).length
+  const openFlows = flows.filter((flow) => flow.isOpen)
+  const inCycle = openFlows.length
+  /* Named, not counted: the warning has to be recognisable as *their* thesis,
+     or a student will not connect it to the revision they came here to file. */
+  const openSubmissionTitles = openFlows.map((flow) => flow.submission.title)
 
   const canUpload = Boolean(submission && selectedFile && !props.isUploading)
   const canAnalyze = Boolean(submission?.current_version_id && !props.isAnalyzing)
@@ -140,7 +181,7 @@ export function StudentPage(props: {
       <PageHeader
         eyebrow="Student workspace"
         title="Your thesis submissions"
-        copy="Every draft you submit runs the same loop: upload, automated verification, supervisor review, revision. The ledger below shows where each one sits and how many rounds it has taken."
+        copy="Track your drafts, review source checks, and turn supervisor feedback into your next revision."
         aside={
           <button
             type="button"
@@ -152,7 +193,7 @@ export function StudentPage(props: {
         }
       />
 
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="student-stats mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile
           label="Submissions"
           value={String(flows.length)}
@@ -236,6 +277,7 @@ export function StudentPage(props: {
                   canVerify={canVerify}
                   canScore={canScore}
                   onUpload={props.onUpload}
+                  onRunVerification={props.onRunVerification}
                   onAnalyze={props.onAnalyze}
                   onRefreshAnalysis={props.onRefreshAnalysis}
                   onVerifyReferences={props.onVerifyReferences}
@@ -243,6 +285,11 @@ export function StudentPage(props: {
                   onScoreAndRoute={props.onScoreAndRoute}
                 />
               </div>
+              {props.verificationRun && (
+                <div className="mb-4">
+                  <HallucinationRiskPanel run={props.verificationRun} />
+                </div>
+              )}
               <SubmissionStatusSummary
                 submission={selectedFlow.submission}
                 latestAnalysis={latestAnalysis}
@@ -258,6 +305,12 @@ export function StudentPage(props: {
             <div className="col-lg-4">
               <div className="mb-4">
                 <SubmissionTimeline flow={selectedFlow} />
+              </div>
+              {/* Stage 6 of the cycle is "Reflection and Revision", and reflection
+                  needs something to reflect on: what this round fixed, and what
+                  it did not. */}
+              <div className="mb-4">
+                <VersionComparisonPanel comparison={props.versionComparison} audience="student" />
               </div>
               <AssignedSupervisorPanel
                 assignedSupervisors={assignedSupervisors}
@@ -308,6 +361,7 @@ export function StudentPage(props: {
         setForm={setForm}
         assignedSupervisors={assignedSupervisors}
         isCreating={props.isCreating}
+        openSubmissionTitles={openSubmissionTitles}
         onClose={() => setIsSubmissionModalOpen(false)}
         onSubmit={handleCreateSubmission}
       />

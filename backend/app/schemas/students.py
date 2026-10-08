@@ -9,6 +9,8 @@ class AssignedSupervisorDetail(BaseModel):
     supervisor_username: str
     supervisor_name: str
     supervisor_email: str
+    # 'main' decides on this student's submissions; 'co' advises.
+    role: str
     assigned_at: datetime
 
 

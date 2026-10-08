@@ -21,7 +21,7 @@
      people use to make academic judgements.
    ========================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700&family=Source+Sans+3:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap');
 @import "tailwindcss";
 
 /* --------------------------------------------------------------------------
@@ -30,26 +30,26 @@
 
 :root {
   /* Ink — system chrome */
-  --ink-900: #0a1420;
-  --ink-800: #0f1e30;
-  --ink-700: #16293f;
-  --ink-600: #22405f;
+  --ink-900: #010120;
+  --ink-800: #000000;
+  --ink-700: #18182c;
+  --ink-600: #313641;
 
   /* Surfaces */
-  --paper: #eff2f6;
+  --paper: #ffffff;
   --surface: #ffffff;
-  --surface-sunken: #f5f7fa;
-  --vellum: #fbf8f2; /* source material only */
-  --vellum-line: #e8ded0;
+  --surface-sunken: #ebebeb;
+  --vellum: #ffffff; /* source material only */
+  --vellum-line: #ebebeb;
 
   /* Lines */
-  --line: #dde3ec;
-  --line-strong: #c3cddb;
+  --line: #ebebeb;
+  --line-strong: #d6d6d6;
 
   /* Text */
-  --text: #121e2e;
-  --text-2: #4a5a6f;
-  --text-3: #78869a;
+  --text: #000000;
+  --text-2: #595959;
+  --text-3: #959494;
   --text-inverse: #eef3f9;
 
   /* Semantic status — always paired with a label in the markup */
@@ -65,29 +65,40 @@
   --conflict-bg: #fbe9e6;
   --conflict-line: #eab5ad;
 
-  --signal: #1b4ca1; /* interactive / primary */
-  --signal-bg: #e8eefb;
-  --signal-line: #b3c6ea;
+  --signal: #000000; /* interactive / primary */
+  --signal-bg: #c8f6f9;
+  --signal-line: #000000;
+  --citation: #fc4c02;
+  --citation-bg: #fff0e9;
 
   /* Type */
-  --font-ui: 'Lexend', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-body: 'Source Sans 3', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-ui: 'Inter', 'Helvetica Neue', Arial, sans-serif;
+  --font-body: 'Inter', 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Radius */
-  --r-sm: 8px;
-  --r-md: 12px;
-  --r-lg: 16px;
+  --r-sm: 4px;
+  --r-md: 8px;
+  --r-lg: 8px;
   --r-pill: 999px;
 
   /* Elevation — soft, layered, never heavy */
-  --shadow-1: 0 1px 2px rgba(16, 30, 48, 0.06), 0 1px 3px rgba(16, 30, 48, 0.04);
-  --shadow-2: 0 2px 4px rgba(16, 30, 48, 0.06), 0 8px 20px -8px rgba(16, 30, 48, 0.14);
-  --shadow-3: 0 24px 60px -24px rgba(10, 20, 32, 0.45);
+  --shadow-1: none;
+  --shadow-2: none;
+  --shadow-3: 0 20px 48px rgba(1, 1, 32, 0.28);
 
-  /* Motion */
+  /* Motion. One curve for state changes, one snappier curve for anything the
+     pointer is directly driving. Press feedback is deliberately faster than
+     everything else: the moment a press lags, directness falls apart. */
   --ease: cubic-bezier(0.2, 0, 0.15, 1);
+  --ease-snap: cubic-bezier(0.22, 1, 0.36, 1); /* settles, never overshoots */
   --dur: 180ms;
+  --dur-press: 90ms;
+  --dur-settle: 260ms;
+
+  /* Focus. A light halo under a solid ring, so the ring reads on both the
+     cool chrome and the warm vellum surfaces. */
+  --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--signal);
 
   /* Grid gutter, overridden by .g-* */
   --gutter: 1.25rem;
@@ -167,18 +178,21 @@ body {
   .h6 {
     font-family: var(--font-ui);
     color: var(--text);
-    letter-spacing: -0.015em;
     line-height: 1.25;
     margin: 0 0 0.5rem;
     font-weight: 600;
+    font-optical-sizing: auto;
   }
 
-  h1 { font-size: clamp(1.75rem, 1.3rem + 1.6vw, 2.4rem); }
-  h2 { font-size: clamp(1.4rem, 1.15rem + 0.9vw, 1.8rem); }
-  h3 { font-size: 1.3rem; }
-  h4 { font-size: 1.15rem; }
-  h5, .h5 { font-size: 1.0625rem; }
-  h6, .h6 { font-size: 0.9375rem; }
+  /* Tracking and leading are size-specific, never one value for all sizes.
+     Letters read too far apart as type grows, so large headings tighten and
+     small headings sit near zero; leading tightens as size goes up. */
+  h1 { font-size: clamp(1.75rem, 1.3rem + 1.6vw, 2.4rem); letter-spacing: -0.026em; line-height: 1.12; }
+  h2 { font-size: clamp(1.4rem, 1.15rem + 0.9vw, 1.8rem); letter-spacing: -0.02em; line-height: 1.18; }
+  h3 { font-size: 1.3rem; letter-spacing: -0.015em; }
+  h4 { font-size: 1.15rem; letter-spacing: -0.011em; }
+  h5, .h5 { font-size: 1.0625rem; letter-spacing: -0.006em; }
+  h6, .h6 { font-size: 0.9375rem; letter-spacing: -0.002em; }
 
   p { margin: 0 0 0.75rem; }
   p:last-child { margin-bottom: 0; }
@@ -369,7 +383,7 @@ small { font-size: 0.8125rem; line-height: 1.45; }
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  font-family: var(--font-ui);
+  font-family: var(--font-body);
   font-size: 0.875rem;
   font-weight: 500;
   line-height: 1;
@@ -381,14 +395,23 @@ small { font-size: 0.8125rem; line-height: 1.45; }
   color: var(--btn-fg);
   cursor: pointer;
   text-decoration: none;
+  box-shadow: var(--shadow-1);
   transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease),
-    color var(--dur) var(--ease), transform var(--dur) var(--ease);
+    color var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
+    transform var(--dur-press) var(--ease-snap);
 }
 .btn:hover:not(:disabled) {
   background: var(--ink-700);
   border-color: var(--ink-700);
+  box-shadow: var(--shadow-2);
 }
-.btn:active:not(:disabled) { transform: translateY(1px); }
+/* Feedback belongs on the press, not on the release, and it has to be
+   instant — hence the shorter press duration. */
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+  box-shadow: var(--shadow-1);
+  transition-duration: var(--dur-press);
+}
 .btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
@@ -450,6 +473,15 @@ small { font-size: 0.8125rem; line-height: 1.45; }
   outline-offset: 2px;
   border-radius: var(--r-sm);
 }
+/* Buttons and tiles carry their own radius, so the ring follows the shape
+   instead of boxing it. */
+.btn:focus-visible,
+.detail-tab:focus-visible,
+.queue-button:focus-visible,
+.submission-list-item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
 
 /* --------------------------------------------------------------------------
    6. Forms
@@ -464,7 +496,7 @@ select {
 
 .form-label {
   display: block;
-  font-family: var(--font-ui);
+  font-family: var(--font-body);
   font-size: 0.8125rem;
   font-weight: 500;
   color: var(--text-2);
@@ -572,14 +604,35 @@ textarea.form-control { min-height: 90px; resize: vertical; }
 .app-shell {
   display: flex;
   min-height: 100vh;
-  background: var(--paper);
+  background:
+    linear-gradient(90deg, rgba(16, 35, 61, 0.035) 1px, transparent 1px) 0 0 / 4rem 4rem,
+    linear-gradient(rgba(16, 35, 61, 0.025) 1px, transparent 1px) 0 0 / 4rem 4rem,
+    var(--paper);
 }
+
+.skip-link {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 100;
+  transform: translateY(-200%);
+  padding: 0.65rem 0.9rem;
+  border-radius: var(--r-sm);
+  background: var(--ink-900);
+  color: #fff;
+  font: 600 0.8125rem/1 var(--font-body);
+  text-decoration: none;
+  transition: transform var(--dur) var(--ease);
+}
+.skip-link:focus { transform: translateY(0); color: #fff; }
 
 .app-sidenav,
 .sidenav {
   width: 16.5rem;
   flex: 0 0 16.5rem;
-  background: var(--ink-900);
+  background:
+    radial-gradient(circle at 18% 10%, rgba(214, 172, 87, 0.2), transparent 15rem),
+    linear-gradient(165deg, #10233d 0%, #0c1b30 55%, #081522 100%);
   color: var(--text-inverse);
   padding: 1.25rem 0.9rem;
   display: flex;
@@ -604,7 +657,7 @@ textarea.form-control { min-height: 90px; resize: vertical; }
   gap: 0.6rem;
   padding: 0.5rem 0.6rem 1.1rem;
   margin-bottom: 0.35rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid rgba(226, 206, 166, 0.18);
   font-family: var(--font-ui);
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -612,8 +665,8 @@ textarea.form-control { min-height: 90px; resize: vertical; }
 }
 
 .project-logo { display: flex; align-items: center; gap: 0.65rem; color: #fff; min-width: 0; }
-.project-logo-mark { width: 2.35rem; height: 2.35rem; flex: 0 0 auto; color: #77d4b2; }
-.project-logo strong { display: block; font: 600 1rem/1.15 var(--font-ui); color: #fff; }
+.project-logo-mark { width: 2.35rem; height: 2.35rem; flex: 0 0 auto; color: #e3b45d; }
+.project-logo strong { display: block; font: 600 1.25rem/1.02 var(--font-ui); letter-spacing: -0.02em; color: #fff; }
 .project-logo span { display: block; margin-top: 0.18rem; font: 400 0.68rem/1.2 var(--font-mono); color: rgba(238,243,249,.6); }
 .project-logo-compact { margin-inline: auto; }
 .sidebar-role { padding: 0.25rem 0.7rem 0.65rem; margin: 0; color: rgba(238,243,249,.55); font: 500 0.68rem/1.3 var(--font-mono); text-transform: uppercase; letter-spacing: .06em; }
@@ -633,7 +686,7 @@ textarea.form-control { min-height: 90px; resize: vertical; }
   min-height: 42px;
   border-radius: var(--r-sm);
   color: rgba(238, 243, 249, 0.72);
-  font-family: var(--font-ui);
+  font-family: var(--font-body);
   font-size: 0.875rem;
   font-weight: 500;
   text-decoration: none;
@@ -653,23 +706,36 @@ textarea.form-control { min-height: 90px; resize: vertical; }
 .nav-link.active {
   background: rgba(255, 255, 255, 0.12);
   color: #fff;
+  box-shadow: inset 3px 0 0 #e3b45d;
 }
+.sidenav .nav-link.active .nav-icon,
+.nav-link.active .nav-icon { background: rgba(227, 180, 93, 0.2); color: #ffe2a6; }
+.nav-link:active:not(:disabled) { transform: scale(0.985); transition-duration: var(--dur-press); }
 
+/* The topbar is a floating layer, not a strip that owns its own band of the
+   page: content scrolls underneath it through a translucent material, so the
+   reviewer never loses their place in a long queue. */
 .app-topbar {
+  position: sticky;
+  top: 0.75rem;
+  z-index: 20;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
   flex-wrap: wrap;
-  background: var(--surface);
-  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(186, 200, 216, 0.72);
+  box-shadow: var(--shadow-2);
   border-radius: var(--r-lg);
-  box-shadow: var(--shadow-1);
   padding: 0.85rem 1.25rem;
   margin-bottom: 1.25rem;
 }
 .topbar-identity, .topbar-actions { display: flex; align-items: center; gap: .75rem; }
-.mobile-menu-button { display: none; width: 2.5rem; height: 2.5rem; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--text); cursor: pointer; }
+.mobile-menu-button { display: none; width: 2.75rem; height: 2.75rem; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--text); cursor: pointer; }
+.mobile-menu-button svg { width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 
 .main-content {
   flex: 1 1 auto;
@@ -716,7 +782,7 @@ textarea.form-control { min-height: 90px; resize: vertical; }
     height: 100dvh;
     transform: translateX(0);
     box-shadow: var(--shadow-3);
-    transition: transform var(--dur) var(--ease);
+    transition: transform var(--dur-settle) var(--ease-snap);
   }
 
   .sidebar-collapsed .app-sidenav,
@@ -735,6 +801,9 @@ textarea.form-control { min-height: 90px; resize: vertical; }
     inset: 0;
     z-index: 30;
     background: rgba(10, 20, 32, 0.45);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    animation: modal-scrim-in 160ms var(--ease) both;
   }
 
   .mobile-menu-button { display: grid; place-items: center; }
@@ -757,7 +826,7 @@ textarea.form-control { min-height: 90px; resize: vertical; }
 .page-hero {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-left: 3px solid var(--ink-800);
+  border-left: 3px solid var(--citation);
   border-radius: var(--r-lg);
   padding: 1.35rem 1.5rem;
   box-shadow: var(--shadow-1);
@@ -772,6 +841,32 @@ textarea.form-control { min-height: 90px; resize: vertical; }
   max-width: 72ch;
   margin-bottom: 0;
 }
+
+/* A workspace title should feel like the title page of a research file, not a
+   marketing hero. The gold rule is the one deliberate flourish: it marks the
+   boundary between navigation chrome and the evidence work below. */
+.page-header {
+  position: relative;
+  padding: 0.35rem 0 1.25rem;
+  border-bottom-color: rgba(186, 200, 216, 0.8) !important;
+}
+.page-header::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  width: 4.5rem;
+  height: 2px;
+  border-radius: 99px;
+  background: var(--citation);
+}
+.page-header h2 {
+  font-size: clamp(1.9rem, 1.45rem + 1.5vw, 2.65rem) !important;
+  font-weight: 600 !important;
+  line-height: 0.98 !important;
+  letter-spacing: -0.028em !important;
+}
+.page-header > div > p:first-child { color: var(--citation) !important; }
 
 /* --------------------------------------------------------------------------
    10. Metrics
@@ -788,14 +883,19 @@ textarea.form-control { min-height: 90px; resize: vertical; }
   flex-direction: column;
   gap: 0.3rem;
   min-width: 0;
+  box-shadow: var(--shadow-1), inset 0 1px 0 rgba(255,255,255,.9);
+  transition: box-shadow var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
+.metric-box:hover,
+.metric-card:hover { box-shadow: var(--shadow-2); border-color: var(--line-strong); }
 .metric-box strong,
 .metric-card strong {
   font-family: var(--font-mono);
   font-size: 1.5rem;
   font-weight: 600;
-  line-height: 1.1;
-  color: var(--text);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: var(--ink-900);
   font-variant-numeric: tabular-nums;
 }
 
@@ -894,6 +994,26 @@ textarea.form-control { min-height: 90px; resize: vertical; }
   gap: 0.6rem;
 }
 
+/* The review queue is a work ledger. Row bands make cross-column scanning
+   easier without turning a dense academic table into a dashboard of cards. */
+.data-table {
+  overflow: hidden;
+  border-color: rgba(186, 200, 216, 0.85) !important;
+  box-shadow: var(--shadow-2) !important;
+}
+.data-table > header {
+  padding: 1.1rem 1.25rem !important;
+  background: linear-gradient(105deg, rgba(252,250,245,.85), rgba(255,255,255,.9));
+}
+.data-table thead tr { background: #eef2f7 !important; }
+.data-table th { padding-top: 0.85rem !important; padding-bottom: 0.85rem !important; }
+.data-table tbody tr { transition: background var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
+.data-table tbody tr:nth-child(even) { background: rgba(244, 246, 249, 0.5); }
+.data-table tbody tr:hover { background: #f8f4ea !important; box-shadow: inset 3px 0 0 var(--citation); }
+.data-table tbody tr:has(td button:focus-visible) { background: var(--signal-bg); }
+.data-table input[type='search'] { min-height: 40px; border-radius: var(--r-pill); }
+.data-table select { min-height: 40px; border-radius: var(--r-pill); }
+
 .evidence-chip {
   display: inline-flex;
   align-items: center;
@@ -935,12 +1055,19 @@ textarea.form-control { min-height: 90px; resize: vertical; }
   padding: 0.85rem 0.95rem;
   cursor: pointer;
   transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease),
-    box-shadow var(--dur) var(--ease);
+    box-shadow var(--dur) var(--ease), transform var(--dur-press) var(--ease-snap);
 }
 .queue-button:hover,
 .submission-list-item:hover {
   border-color: var(--ink-600);
+  box-shadow: var(--shadow-2);
+  transform: translateY(-1px);
+}
+.queue-button:active,
+.submission-list-item:active {
+  transform: scale(0.994);
   box-shadow: var(--shadow-1);
+  transition-duration: var(--dur-press);
 }
 
 .submission-list-item-active,
@@ -1136,11 +1263,17 @@ textarea.form-control { min-height: 90px; resize: vertical; }
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   transition: border-color var(--dur) var(--ease),
-    background-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+    background-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
+    transform var(--dur-press) var(--ease-snap);
 }
 .auth-role-tile:hover .auth-role-tile-body {
   border-color: var(--line-strong);
   background: var(--surface-sunken);
+  box-shadow: var(--shadow-1);
+}
+.auth-role-tile:active .auth-role-tile-body {
+  transform: scale(0.99);
+  transition-duration: var(--dur-press);
 }
 .auth-role-tile .peer:checked ~ .auth-role-tile-body {
   border-color: var(--ink-800);
@@ -1150,6 +1283,222 @@ textarea.form-control { min-height: 90px; resize: vertical; }
 .auth-role-tile .peer:focus-visible ~ .auth-role-tile-body {
   outline: 2px solid var(--signal);
   outline-offset: 2px;
+}
+
+/* Dedicated authentication composition. This is deliberately separate from the
+   application shell: entering the workspace should feel calm and legible,
+   while the operational screens can remain dense and scan-oriented. */
+.auth-page {
+  padding: clamp(1rem, 3vw, 2.75rem);
+  background: #010120;
+}
+.auth-frame {
+  width: min(100%, 86rem);
+  min-height: calc(100vh - clamp(2rem, 6vw, 5.5rem));
+  margin: 0 auto;
+}
+.auth-masthead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 3.75rem;
+  padding: 0 0 1.25rem;
+  color: #fff;
+}
+.auth-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: .65rem;
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: .78rem;
+  font-weight: 600;
+  letter-spacing: .12em;
+  text-decoration: none;
+}
+.auth-wordmark:hover { color: #fff; }
+.auth-wordmark-mark {
+  display: grid;
+  width: 1.7rem;
+  aspect-ratio: 1;
+  place-items: center;
+  background: #fff;
+  color: #010120;
+  font-size: .84rem;
+  letter-spacing: 0;
+}
+.auth-masthead-note,
+.auth-eyebrow,
+.auth-cycle-heading,
+.auth-api-state {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: .66rem;
+  font-weight: 500;
+  letter-spacing: .11em;
+  text-transform: uppercase;
+}
+.auth-masthead-note { color: rgba(255, 255, 255, .52); }
+.auth-layout {
+  display: grid;
+  min-height: calc(100vh - 8.5rem);
+  grid-template-columns: minmax(0, .88fr) minmax(29rem, 1.12fr);
+  background: #fff;
+  animation: auth-layout-reveal var(--dur-settle) var(--ease) both;
+}
+.auth-hero-band {
+  display: flex;
+  flex-direction: column;
+  min-height: 39rem;
+  padding: clamp(2rem, 4vw, 4.25rem);
+  color: #fff;
+}
+.auth-hero-copy { position: relative; z-index: 1; max-width: 28rem; }
+.auth-eyebrow { color: rgba(255, 255, 255, .55); }
+.auth-hero-band h1 {
+  max-width: 9.5ch;
+  margin: 1.15rem 0 1.35rem;
+  color: #fff;
+  font-size: clamp(2.45rem, 4.3vw, 4.75rem);
+  font-weight: 500;
+  letter-spacing: -.055em;
+  line-height: .96;
+}
+.auth-intro {
+  max-width: 35ch;
+  color: rgba(255, 255, 255, .72);
+  font-size: .94rem;
+  line-height: 1.7;
+}
+.auth-cycle-wrap {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 24rem);
+  margin-top: auto;
+  padding: 1.35rem 0 1.1rem;
+  border-top: 1px solid rgba(255, 255, 255, .16);
+  animation: auth-content-reveal 420ms 100ms var(--ease) both;
+}
+.auth-cycle-heading {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+  color: rgba(255, 255, 255, .45);
+}
+.auth-ledger { gap: .48rem; }
+.auth-ledger-row { grid-template-columns: 1.55rem 1fr; }
+.auth-ledger-row span:last-child { font-size: .84rem; }
+.auth-hero-footer {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  margin-top: 1.5rem;
+  padding-top: 1.3rem;
+  border-top: 1px solid rgba(255, 255, 255, .16);
+}
+.auth-hero-footer > p:first-child {
+  max-width: 29ch;
+  margin: 0;
+  color: rgba(255, 255, 255, .67);
+  font-size: .76rem;
+  line-height: 1.5;
+}
+.auth-api-state { display: flex; align-items: center; gap: .4rem; color: rgba(255, 255, 255, .52); }
+.auth-api-dot { display: inline-block; width: .42rem; height: .42rem; border-radius: 50%; }
+.auth-signin {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: clamp(2rem, 5vw, 5.4rem);
+  background: #fff;
+  animation: auth-signin-reveal 420ms 90ms var(--ease) both;
+}
+.auth-signin-header { max-width: 31rem; }
+.auth-signin-header .auth-eyebrow { color: var(--text-3); }
+.auth-signin-header h2 {
+  margin: .75rem 0 .65rem;
+  font-size: clamp(2rem, 3vw, 2.8rem);
+  font-weight: 500;
+  letter-spacing: -.045em;
+}
+.auth-signin-header > p:last-child { color: var(--text-2); font-size: .9rem; }
+.auth-selected-role {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  width: max-content;
+  margin: 1.9rem 0;
+  padding: .65rem .85rem;
+  border: 1px solid var(--line);
+  background: #fafafa;
+}
+.auth-selected-role-name { margin: 0; color: var(--text); font-size: .95rem; font-weight: 600; }
+.auth-form { display: grid; gap: 1.55rem; max-width: 38rem; }
+.auth-fieldset-title { margin-bottom: .25rem; color: var(--text); font-size: .875rem; font-weight: 600; }
+.auth-fieldset-help { margin: 0 0 .85rem; color: var(--text-2); font-size: .78rem; }
+.auth-role-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.auth-role-tile-body { min-height: 5.2rem; padding: .7rem; }
+.auth-role-tile .peer:checked ~ .auth-role-tile-body { box-shadow: inset 3px 0 0 #fc4c02; }
+.auth-role-tile-body .role-mark { flex: 0 0 auto; }
+.auth-credentials { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem; }
+.auth-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 3.2rem;
+  padding: .75rem 1rem;
+  border: 1px solid #000;
+  background: #000;
+  color: #fff;
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: .72rem;
+  font-weight: 500;
+  letter-spacing: .045em;
+  text-transform: uppercase;
+  transition: background-color var(--dur) var(--ease), transform var(--dur-press) var(--ease-snap);
+}
+.auth-submit:hover:not(:disabled) { background: var(--ink-600); }
+.auth-submit:active:not(:disabled) { transform: translateY(1px); }
+.auth-submit:disabled { cursor: wait; opacity: .65; }
+.auth-submit span { font-size: 1.15rem; font-family: var(--font-ui); line-height: 1; }
+
+@keyframes auth-layout-reveal {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes auth-signin-reveal {
+  from { opacity: 0; transform: translateX(14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes auth-content-reveal {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes auth-gradient-drift {
+  0%, 100% { transform: rotate(-22deg) translate3d(0, 0, 0); }
+  50% { transform: rotate(-18deg) translate3d(-1.5rem, -.6rem, 0); }
+}
+
+@media (max-width: 900px) {
+  .auth-layout { grid-template-columns: 1fr; }
+  .auth-hero-band { min-height: auto; }
+  .auth-cycle-wrap { margin-top: 3rem; }
+}
+@media (max-width: 560px) {
+  .auth-page { padding: .75rem; }
+  .auth-masthead { padding: .2rem .25rem 1rem; }
+  .auth-masthead-note { display: none; }
+  .auth-hero-band, .auth-signin { padding: 1.5rem; }
+  .auth-hero-band h1 { font-size: 2.55rem; }
+  .auth-role-grid, .auth-credentials { grid-template-columns: 1fr; }
+  .auth-cycle-wrap { margin-top: 2.5rem; }
 }
 
 /* --------------------------------------------------------------------------
@@ -1187,6 +1536,11 @@ textarea.form-control { min-height: 90px; resize: vertical; }
   border-color: var(--signal);
   background: var(--signal-bg);
 }
+.upload-zone:focus-within {
+  border-color: var(--signal);
+  border-style: solid;
+  box-shadow: 0 0 0 3px var(--signal-bg);
+}
 
 /* --------------------------------------------------------------------------
    18. Empty states — an invitation to act, never a dead end
@@ -1209,6 +1563,19 @@ textarea.form-control { min-height: 90px; resize: vertical; }
    19. Markdown review modal
    -------------------------------------------------------------------------- */
 
+/* A modal is a blocking task, so it gets a scrim and pushes the page back.
+   The panel arrives as a material — blur and scale together — rather than a
+   flat fade, and it grows from the page's centre so it reads as coming from
+   the document underneath. */
+@keyframes modal-scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes modal-panel-in {
+  from { opacity: 0; transform: scale(0.965) translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
 .markdown-modal {
   position: fixed;
   inset: 0;
@@ -1217,8 +1584,10 @@ textarea.form-control { min-height: 90px; resize: vertical; }
   align-items: center;
   justify-content: center;
   padding: 1.5rem;
-  background: rgba(10, 20, 32, 0.6);
-  backdrop-filter: blur(3px);
+  background: rgba(10, 20, 32, 0.55);
+  backdrop-filter: blur(8px) saturate(120%);
+  -webkit-backdrop-filter: blur(8px) saturate(120%);
+  animation: modal-scrim-in 160ms var(--ease) both;
 }
 
 .markdown-modal-panel {
@@ -1230,6 +1599,7 @@ textarea.form-control { min-height: 90px; resize: vertical; }
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-3);
   overflow: hidden;
+  animation: modal-panel-in var(--dur-settle) var(--ease-snap) both;
 }
 
 .markdown-modal-header {
@@ -1239,7 +1609,52 @@ textarea.form-control { min-height: 90px; resize: vertical; }
   gap: 1rem;
   padding: 1rem 1.25rem;
   border-bottom: 1px solid var(--line);
-  background: var(--surface);
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+}
+
+.markdown-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+.markdown-modal-toggle {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 8px);
+}
+
+.markdown-modal-toggle button {
+  padding: 0.25rem 0.7rem;
+  border: 0;
+  border-radius: calc(var(--r-md, 8px) - 2px);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.markdown-modal-toggle button[aria-pressed='true'] {
+  background: var(--surface-sunken);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* The PDF needs the panel's full height; the browser's viewer brings its own scroll. */
+.markdown-modal-pdf {
+  width: 100%;
+  height: 78vh;
+  border: 0;
+  background: var(--surface-sunken);
+}
+
+@media (max-width: 640px) {
+  .markdown-modal-header { flex-wrap: wrap; }
+  .markdown-modal-actions { margin-left: 0; order: 3; width: 100%; }
 }
 
 /* Render the review copy as a readable document while keeping code monospaced. */
@@ -1334,6 +1749,46 @@ td.num, th.num, .tabular { font-variant-numeric: tabular-nums; font-family: var(
 [role='alert'],
 [role='status'] { font-size: 0.875rem; }
 
+/* The translucent chrome above is an effect, not a requirement. Three user
+   settings each get an honest equivalent rather than being ignored:
+
+   - reduced transparency: the material goes solid, blur off, so nothing
+     depends on seeing through it;
+   - more contrast: near-solid surfaces with a defined border;
+   - reduced motion: press feedback stays (it is information), but scale,
+     lift and the modal's arrival become plain opacity changes.
+
+   The blanket reduced-motion rule in section 1 already cuts durations; these
+   rules remove the transforms themselves, which that rule cannot do. */
+@media (prefers-reduced-transparency: reduce) {
+  .app-topbar,
+  .markdown-modal-header { background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none; border-color: var(--line); }
+  .markdown-modal { background: rgba(10, 20, 32, 0.78); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .app-shell:not(.sidebar-collapsed)::before { backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+
+@media (prefers-contrast: more) {
+  .app-topbar { background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none; border-color: var(--ink-600); }
+  .card,
+  .metric-box,
+  .metric-card,
+  .queue-button,
+  .submission-list-item { border-color: var(--line-strong); }
+  .btn { box-shadow: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn:active:not(:disabled),
+  .nav-link:active:not(:disabled),
+  .queue-button:active,
+  .submission-list-item:active,
+  .queue-button:hover,
+  .submission-list-item:hover,
+  .auth-role-tile:active .auth-role-tile-body { transform: none; }
+
+  .markdown-modal-panel { animation: none; }
+}
+
 hr {
   border: 0;
   border-top: 1px solid var(--line);
@@ -1382,11 +1837,229 @@ hr {
   background: #163f87;
   border-color: #163f87;
 }
+
+/* --------------------------------------------------------------------------
+   23. DESIGN.md — dark/white technical surface system
+   -------------------------------------------------------------------------- */
+
+body { letter-spacing: -0.01em; }
+h1, h2, h3, h4, h5, h6, .h5, .h6 { font-weight: 500; }
+
+.app-shell { background: #fff; }
+.app-sidenav, .sidenav {
+  background: #010120;
+  border-right: 1px solid #313641;
+}
+.project-logo-mark { color: #bdbbff; }
+.project-logo strong { font-family: var(--font-ui); font-weight: 500; letter-spacing: -0.03em; }
+.sidenav-brand { border-bottom-color: #313641; }
+.sidebar-role, .project-logo span { color: #bdbbff; }
+.sidenav .nav-link, .nav-link { border-radius: 4px; font-weight: 400; }
+.sidenav .nav-link.active, .nav-link.active {
+  background: #313641;
+  box-shadow: inset 3px 0 0 #fc4c02;
+}
+.sidenav .nav-link.active .nav-icon, .nav-link.active .nav-icon {
+  color: #fff;
+  background: rgba(189, 187, 255, .22);
+}
+
+.app-topbar {
+  top: 0;
+  margin-bottom: 2rem;
+  border: 0;
+  border-radius: 0;
+  background: #010120;
+  color: #fff;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.app-topbar .h5, .app-topbar h1 { color: #fff; font-weight: 500; }
+.app-topbar .text-secondary { color: #bdbbff; }
+.app-topbar .btn-outline-primary {
+  --btn-bg: #313641;
+  --btn-fg: #fff;
+  --btn-line: #313641;
+}
+.app-topbar .btn-outline-primary:hover:not(:disabled) { background: #4a5060; border-color: #4a5060; color: #fff; }
+
+.page-header { padding-bottom: 1.5rem; border-bottom-color: #ebebeb !important; }
+.page-header::after {
+  width: 100%;
+  height: 3px;
+  border-radius: 0;
+  background: linear-gradient(90deg, #fc4c02 0%, #ef2cc1 48%, #bdbbff 100%);
+}
+.page-header h2 {
+  font-size: clamp(1.75rem, 1.4rem + 1.2vw, 2.5rem) !important;
+  line-height: 1.05 !important;
+  font-weight: 500 !important;
+  letter-spacing: -0.035em !important;
+}
+.page-header > div > p:first-child { color: #959494 !important; }
+
+.btn {
+  --btn-bg: #000;
+  --btn-fg: #fff;
+  --btn-line: #000;
+  min-height: 40px;
+  padding: .55rem 1rem;
+  border-radius: 4px;
+  box-shadow: none;
+  font-family: var(--font-mono);
+  font-size: .75rem;
+  font-weight: 500;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.btn:hover:not(:disabled) { background: #313641; border-color: #313641; box-shadow: none; }
+.btn-outline-dark, .btn-outline-secondary {
+  --btn-bg: #fff;
+  --btn-fg: #000;
+  --btn-line: #ebebeb;
+}
+.btn-outline-dark:hover:not(:disabled), .btn-outline-secondary:hover:not(:disabled) { background: #f6f6f6; border-color: #959494; }
+
+.card, .metric-box, .metric-card, .data-table, .page-intro, .page-hero,
+.queue-button, .submission-list-item, .version-row, .feedback-item {
+  border-radius: 4px;
+  box-shadow: none !important;
+}
+.metric-box, .metric-card { border-color: #ebebeb; }
+.metric-box strong, .metric-card strong { font-family: var(--font-ui); font-weight: 500; }
+.metric-box:nth-child(3n + 1), .metric-card:nth-child(3n + 1) { background: #c8f6f9; }
+.metric-box:nth-child(3n + 2), .metric-card:nth-child(3n + 2) { background: #f4f1ff; }
+.metric-box:nth-child(3n) { background: #fff0e9; }
+
+.data-table { border-color: #ebebeb !important; }
+.data-table > header { background: #fff; padding: 1.25rem 1rem !important; }
+.data-table thead tr { background: #ebebeb !important; }
+.data-table th { color: #595959 !important; font-size: .6875rem !important; }
+.data-table tbody tr:nth-child(even) { background: #fff; }
+.data-table tbody tr:hover { background: #fff !important; box-shadow: inset 3px 0 0 #000 !important; }
+.data-table input[type='search'], .data-table select { border-radius: 4px; }
+
+.badge { border-radius: 4px; font-family: var(--font-mono); }
+.workflow-step, .workflow-steps > li { border-radius: 4px !important; }
+.verification-evidence, .evidence-list { border-radius: 4px; background: #fff; border-color: #ebebeb; }
+.feedback-item { border-left-color: #fc4c02; background: #fff; }
+
+.auth-hero-band {
+  position: relative;
+  overflow: hidden;
+  border-radius: 4px !important;
+  background: #010120 !important;
+}
+.auth-hero-band::after {
+  content: '';
+  position: absolute;
+  width: 32rem;
+  height: 12rem;
+  right: -15rem;
+  bottom: -5rem;
+  transform: rotate(-22deg);
+  opacity: .95;
+  background: linear-gradient(90deg, #fc4c02 0%, #ef2cc1 48%, #bdbbff 100%);
+  filter: blur(1px);
+  animation: auth-gradient-drift 12s ease-in-out infinite;
+}
+.auth-hero-band > * { position: relative; z-index: 1; }
+.auth-role-tile-body { border-radius: 4px; }
+
+.app-footer { border-top-color: #ebebeb; }
 .nav-link.bg-gradient-primary,
 .sidenav .nav-link.bg-gradient-primary {
   background: rgba(255, 255, 255, 0.12);
   color: #fff;
   border-color: transparent;
+}
+
+/* Shared workspace navigation: hierarchy is carried by compact mono labels,
+   a distinct active rail, and the signed-in identity rather than decoration. */
+.app-sidenav,
+.sidenav {
+  width: 17.25rem;
+  flex-basis: 17.25rem;
+  padding: 1rem .75rem .75rem;
+  background: #010120;
+}
+.sidebar-collapsed .app-sidenav { width: 4.75rem; flex-basis: 4.75rem; padding-inline: .55rem; }
+.sidenav-header { padding: 0; }
+.sidenav-brand { min-height: 4.3rem; margin: 0; padding: .55rem .65rem 1.15rem; border-bottom-color: rgba(189,187,255,.22); }
+.project-logo-mark { width: 2.15rem; height: 2.15rem; color: #bdbbff; }
+.project-logo strong { font-size: 1.12rem; letter-spacing: -.035em; }
+.sidebar-context { padding: 1.25rem .65rem .8rem; }
+.sidebar-context-label,
+.sidebar-section-label {
+  margin: 0 0 .3rem;
+  color: rgba(189,187,255,.62);
+  font-family: var(--font-mono);
+  font-size: .625rem;
+  font-weight: 500;
+  letter-spacing: .105em;
+  text-transform: uppercase;
+}
+.sidebar-role { padding: 0; color: #fff; font-family: var(--font-ui); font-size: .93rem; font-weight: 500; letter-spacing: -.01em; text-transform: none; }
+.sidebar-navigation { padding-top: .45rem; }
+.sidebar-section-label { padding: 0 .65rem; margin-bottom: .45rem; }
+.sidenav .nav-link,
+.nav-link {
+  position: relative;
+  min-height: 2.85rem;
+  gap: .75rem;
+  padding: .65rem .7rem;
+  color: rgba(255,255,255,.67);
+  border-radius: 4px;
+  font-size: .84rem;
+  transition: color var(--dur) var(--ease), background-color var(--dur) var(--ease), transform var(--dur-press) var(--ease-snap);
+}
+.nav-icon {
+  width: 1.7rem;
+  height: 1.7rem;
+  border-radius: 4px;
+  background: rgba(189,187,255,.12);
+  color: #d9d8ff;
+  font-size: .66rem;
+}
+.sidenav .nav-link:hover,
+.nav-link:hover { background: rgba(189,187,255,.1); color: #fff; }
+.sidenav .nav-link.active,
+.nav-link.active { background: rgba(189,187,255,.15); box-shadow: inset 2px 0 0 #fc4c02; color: #fff; }
+.sidenav .nav-link.active .nav-icon,
+.nav-link.active .nav-icon { background: #bdbbff; color: #010120; }
+.sidebar-collapsed .nav-link { min-height: 2.85rem; padding-inline: .45rem; }
+.sidebar-toggle { min-height: 2.6rem; margin-top: .5rem; border: 1px solid rgba(189,187,255,.22); border-radius: 4px; background: transparent; color: rgba(255,255,255,.7); font-family: var(--font-mono); font-size: .65rem; letter-spacing: .04em; text-transform: uppercase; }
+.sidebar-toggle:hover { background: rgba(189,187,255,.13); }
+
+.app-topbar {
+  min-height: 4.6rem;
+  margin: -1.25rem -1.5rem 1.75rem;
+  padding: .8rem 1.5rem;
+  border-bottom: 1px solid #313641;
+  background: #010120;
+}
+.topbar-identity { gap: .8rem; }
+.topbar-breadcrumb { margin: 0 0 .12rem; color: #bdbbff; font-family: var(--font-mono); font-size: .63rem; font-weight: 500; letter-spacing: .075em; text-transform: uppercase; }
+.topbar-breadcrumb span { color: rgba(255,255,255,.3); padding: 0 .2rem; }
+.app-topbar .h5 { font-size: 1rem; letter-spacing: -.02em; }
+.topbar-actions { gap: .55rem; }
+.topbar-status { margin: 0; padding: .3rem .5rem; border-radius: 4px; font-family: var(--font-mono); font-size: .59rem; letter-spacing: .07em; text-transform: uppercase; }
+.topbar-user { display: flex; align-items: center; gap: .55rem; padding: .26rem .55rem .26rem .28rem; border-left: 1px solid rgba(189,187,255,.25); }
+.topbar-avatar { display: grid; width: 1.85rem; height: 1.85rem; place-items: center; border-radius: 4px; background: #bdbbff; color: #010120; font-family: var(--font-mono); font-size: .68rem; font-weight: 600; }
+.topbar-user-copy { display: grid; gap: .02rem; line-height: 1.2; }
+.topbar-user-copy strong { color: #fff; font-size: .77rem; font-weight: 500; }
+.topbar-user-copy span { color: rgba(255,255,255,.55); font-family: var(--font-mono); font-size: .59rem; letter-spacing: .04em; text-transform: uppercase; }
+.topbar-signout { min-height: 2rem; padding: .35rem .62rem; border: 1px solid rgba(189,187,255,.3); border-radius: 4px; background: transparent; color: #fff; cursor: pointer; font-family: var(--font-mono); font-size: .62rem; font-weight: 500; letter-spacing: .05em; text-transform: uppercase; transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease); }
+.topbar-signout:hover { border-color: #fc4c02; background: rgba(252,76,2,.12); }
+
+@media (max-width: 900px) {
+  .app-topbar { margin: -1rem -1rem 1.25rem; padding: .8rem 1rem; }
+  .app-sidenav, .sidenav { width: min(17.25rem, 82vw); }
+}
+@media (max-width: 600px) {
+  .topbar-user-copy, .topbar-status { display: none; }
+  .topbar-user { padding-right: 0; border-left: 0; }
+  .topbar-actions { gap: .4rem; width: auto; }
 }
 
 hr.horizontal {

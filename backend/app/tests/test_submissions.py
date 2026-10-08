@@ -9,12 +9,12 @@ from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.db.connection import get_connection
+from app.services.auth import hash_password
 from app.main import create_app
 from app.services.references.crossref import CrossrefLookup, CrossrefWork
 
-# Integration tests need a real PostgreSQL. The default targets a local server;
-# in Docker the database is the `db` service, so allow an override rather than
-# hardcoding a host that only exists outside a container.
+# Integration tests need a real PostgreSQL. TEST_DATABASE_URL overrides the
+# local default so CI can point at its own server.
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "postgresql://root@localhost:5432/verilearn_test")
 
 
@@ -32,10 +32,6 @@ def client(tmp_path) -> Iterator[TestClient]:
             connection.execute(
                 """
                 TRUNCATE
-                  research_library_reference_links,
-                  research_library_content_versions,
-                  research_library_sources,
-                  research_library_papers,
                   claim_evidence_results,
                   claims,
                   claim_analysis_runs,
@@ -59,10 +55,68 @@ def client(tmp_path) -> Iterator[TestClient]:
                 RESTART IDENTITY CASCADE
                 """
             )
+        _sign_in_student(test_client)
         yield test_client
 
     settings.database_url = original_database_url
     settings.upload_dir = original_upload_dir
+
+
+# ---------------------------------------------------------------------------
+# Authentication helpers
+# ---------------------------------------------------------------------------
+#
+# Every data route now requires a signed-in principal and checks that the
+# principal owns - or is assigned to - the record. These helpers give a test a
+# real session rather than bypassing the check, so the tests exercise the same
+# path a browser does.
+
+
+def _sign_in(client: TestClient, *, role: str, name: str, email: str) -> dict:
+    """Create a user with a known password and log the client in as them."""
+    username = f"{role}-{uuid4().hex[:10]}"
+    password = "Test@12345"
+    for connection in get_connection():
+        connection.execute(
+            """
+            INSERT INTO users (id, username, name, email, role, password_hash)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (email) DO UPDATE
+              SET username = EXCLUDED.username,
+                  password_hash = EXCLUDED.password_hash
+            RETURNING id
+            """,
+            (str(uuid4()), username, name, email, role, hash_password(password)),
+        )
+    response = client.post("/api/auth/login", json={"username": username, "password": password})
+    assert response.status_code == 200, response.text
+    return response.json()["user"]
+
+
+def _sign_in_as_existing(client: TestClient, username: str) -> dict:
+    """Sign in as a user the test already created, by setting a known password."""
+    password = "Test@12345"
+    for connection in get_connection():
+        connection.execute(
+            "UPDATE users SET password_hash = %s WHERE username = %s",
+            (hash_password(password), username),
+        )
+    response = client.post("/api/auth/login", json={"username": username, "password": password})
+    assert response.status_code == 200, response.text
+    return response.json()["user"]
+
+
+def _sign_in_student(client: TestClient, email: str = "aina@example.com") -> dict:
+    return _sign_in(client, role="student", name="Aina Student", email=email)
+
+
+def _sign_in_supervisor(client: TestClient, email: str = "review@example.com") -> dict:
+    """Sign in as the supervisor with this email.
+
+    Upserting on email means this reuses the supervisor row create_submission
+    already made, so the student assignment that grants access survives.
+    """
+    return _sign_in(client, role="supervisor", name="Dr Review", email=email)
 
 
 def test_create_submission_and_upload_versions(client: TestClient) -> None:
@@ -139,6 +193,10 @@ def test_create_submission_and_upload_versions(client: TestClient) -> None:
     assert student_list_response.status_code == 200
     assert student_list_response.json()["items"][0]["id"] == submission["id"]
 
+    # The supervisor's own list is readable by that supervisor, not by the student.
+    assert client.get(f"/api/supervisors/{submission['supervisor_id']}/submissions").status_code == 404
+
+    _sign_in_supervisor(client, email="review@example.com")
     supervisor_list_response = client.get(
         f"/api/supervisors/{submission['supervisor_id']}/submissions",
     )
@@ -315,7 +373,7 @@ def test_create_submission_requires_assigned_supervisor(client: TestClient) -> N
     )
 
     assert response.status_code == 422
-    assert "assigned supervisor" in response.json()["detail"]
+    assert "main supervisor" in response.json()["detail"]
 
 
 def test_admin_can_assign_student_to_supervisor(client: TestClient) -> None:
@@ -330,6 +388,8 @@ def test_admin_can_assign_student_to_supervisor(client: TestClient) -> None:
             """
         )
 
+    # Assigning a supervisor is an administrator's action.
+    _sign_in_as_existing(client, "assign-admin")
     assignment_response = client.post(
         "/api/admin/student-supervisor-assignments",
         json={
@@ -344,6 +404,8 @@ def test_admin_can_assign_student_to_supervisor(client: TestClient) -> None:
     assert assignment["student_username"] == "assign-student"
     assert assignment["supervisor_username"] == "assign-supervisor"
 
+    # A student reads their own assignment.
+    _sign_in_as_existing(client, "assign-student")
     supervisors_response = client.get(
         "/api/students/assign-student-user/supervisors",
     )
@@ -382,8 +444,10 @@ def test_submission_rewrites_reserved_demo_email_domains(client: TestClient) -> 
 
     assert response.status_code == 201
     submission = response.json()
-    assert submission["student_email"] == "student@verilearn.edu.my"
     assert submission["supervisor_email"] == "supervisor@verilearn.edu.my"
+    # The student is whoever is signed in. A reserved demo address in the body
+    # is display metadata and cannot file the draft under another identity.
+    assert submission["student_email"] == "aina@example.com"
 
 
 def test_login_returns_role_permissions(client: TestClient) -> None:
@@ -448,20 +512,9 @@ def test_authenticated_student_can_open_knowledge_graph(client: TestClient) -> N
         files={"file": ("graph.docx", document_bytes, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
     )
     client.post(f"/api/submissions/{created['id']}/analyze")
-    for connection in get_connection():
-        connection.execute(
-            """
-            UPDATE users
-            SET username = 'graphstudent',
-                password_hash = 'pbkdf2_sha256$260000$aGl0bC1zdmYtc3R1ZGVudC1kZW1vLXNhbHQ=$9XU0NzBw+6u+AXHnq0OIf+trTDPs62DE4Xl4DfyPT3E='
-            WHERE email = 'graph-student@example.com'
-            """
-        )
 
-    login = client.post("/api/auth/login", json={"username": "graphstudent", "password": "Student@123"})
     response = client.get(f"/api/submissions/{created['id']}/knowledge-graph")
 
-    assert login.status_code == 200
     assert response.status_code == 200
     payload = response.json()
     assert payload["submission_id"] == created["id"]
@@ -476,152 +529,6 @@ def test_login_rejects_wrong_password(client: TestClient) -> None:
     )
 
     assert response.status_code == 401
-
-
-def test_only_authenticated_admin_can_ingest_crawler_paper(client: TestClient) -> None:
-    for connection in get_connection():
-        connection.execute(
-            """
-            INSERT INTO users (id, username, name, email, role, password_hash)
-            VALUES
-              ('admin-library-user', 'admin', 'Demo Admin', 'admin@verilearn.edu.my', 'admin',
-               'pbkdf2_sha256$260000$aGl0bC1zdmYtYWRtaW4tZGVtby1zYWx0$RlW/OCU78r7ZEsjvo7Us4lSP6/X1ng41wcc4tLw9/x4='),
-              ('student-library-user', 'student', 'Demo Student', 'student-library@example.com', 'student',
-               'pbkdf2_sha256$260000$aGl0bC1zdmYtc3R1ZGVudC1kZW1vLXNhbHQ=$9XU0NzBw+6u+AXHnq0OIf+trTDPs62DE4Xl4DfyPT3E='),
-              ('supervisor-library-user', 'supervisor', 'Demo Supervisor', 'supervisor-library@example.com', 'supervisor',
-               'pbkdf2_sha256$260000$aGl0bC1zdmYtc3VwZXJ2aXNvci1kZW1vLXNhbHQ=$Xf6AXpFAKRsxOMLF4MLLgWtCXsYMqhdcbYzKMUuB4w4=')
-            """
-        )
-        connection.execute(
-            """
-            INSERT INTO reference_crawler_papers (
-              id, doi, title, authors_json, source_db, oa_status, license, evidence_json
-            ) VALUES (
-              'crawler-library-paper', 'https://doi.org/10.1000/EXAMPLE', 'Library Paper',
-              '["A. Author"]'::jsonb, 'Crossref', 'gold', 'cc-by', '{"source": "Crossref"}'::jsonb
-            )
-            """
-        )
-
-    unauthenticated = client.post(
-        "/api/admin/research-library/ingest",
-        json={"crawler_paper_id": "crawler-library-paper"},
-    )
-    assert unauthenticated.status_code == 401
-
-    client.post("/api/auth/login", json={"username": "student", "password": "Student@123"})
-    forbidden = client.post(
-        "/api/admin/research-library/ingest",
-        json={"crawler_paper_id": "crawler-library-paper"},
-    )
-    assert forbidden.status_code == 403
-    assert client.get("/api/research-library/papers").status_code == 403
-
-    client.post("/api/auth/login", json={"username": "admin", "password": "Admin@123"})
-    ingested = client.post(
-        "/api/admin/research-library/ingest",
-        json={"crawler_paper_id": "crawler-library-paper"},
-    )
-    repeated = client.post(
-        "/api/admin/research-library/ingest",
-        json={"crawler_paper_id": "crawler-library-paper"},
-    )
-
-    assert ingested.status_code == 200
-    assert ingested.json()["normalized_doi"] == "10.1000/example"
-    assert ingested.json()["ingestion_status"] == "ready"
-    assert repeated.json()["id"] == ingested.json()["id"]
-    assert repeated.json()["source_count"] == 1
-
-    admin_catalogue = client.get("/api/research-library/papers")
-    assert admin_catalogue.status_code == 200
-    assert admin_catalogue.json()["items"][0]["title"] == "Library Paper"
-    assert "ingested_by_user_id" not in admin_catalogue.json()["items"][0]
-
-    client.post(
-        "/api/auth/login",
-        json={"username": "supervisor", "password": "Supervisor@123"},
-    )
-    supervisor_catalogue = client.get("/api/research-library/papers")
-    assert supervisor_catalogue.status_code == 200
-    assert supervisor_catalogue.json()["items"][0]["normalized_doi"] == "10.1000/example"
-
-    for connection in get_connection():
-        event = connection.execute(
-            """
-            SELECT actor_user_id FROM audit_events
-            WHERE entity_type = 'research_library_paper'
-            ORDER BY created_at DESC LIMIT 1
-            """
-        ).fetchone()
-        assert event["actor_user_id"] == "admin-library-user"
-
-
-def test_admin_ingests_local_pdf_into_project_second_brain(
-    client: TestClient,
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from app.services.parsing.markdown_converter import MarkdownConversionResult
-
-    crawler_dir = tmp_path / "crawler"
-    second_brain_dir = tmp_path / "second-brain"
-    crawler_dir.mkdir()
-    source_pdf = crawler_dir / "paper.pdf"
-    source_pdf.write_bytes(b"%PDF-1.4\nmock paper bytes\n%%EOF")
-    monkeypatch.setattr(settings, "crawler_download_dir", crawler_dir)
-    monkeypatch.setattr(settings, "second_brain_storage_dir", second_brain_dir)
-    monkeypatch.setattr(
-        "app.services.second_brain.content_ingestion.convert_to_markdown",
-        lambda *args, **kwargs: MarkdownConversionResult(
-            markdown_text="# Extracted paper\n\nEvidence text.\n",
-            source_format="pdf",
-            parser_engine="test-converter",
-            warnings=[],
-        ),
-    )
-    for connection in get_connection():
-        connection.execute(
-            """
-            INSERT INTO users (id, username, name, email, role, password_hash)
-            VALUES ('admin-content-user', 'admin', 'Demo Admin', 'admin-content@example.com', 'admin',
-              'pbkdf2_sha256$260000$aGl0bC1zdmYtYWRtaW4tZGVtby1zYWx0$RlW/OCU78r7ZEsjvo7Us4lSP6/X1ng41wcc4tLw9/x4=')
-            """
-        )
-        connection.execute(
-            """
-            INSERT INTO reference_crawler_papers (
-              id, doi, title, authors_json, source_db, file_path, file_size_bytes,
-              downloaded_at, oa_status, license
-            ) VALUES (
-              'crawler-content-paper', '10.1000/content', 'Content Paper', '[]'::jsonb,
-              'Crossref', %s, %s, NOW(), 'gold', 'cc-by'
-            )
-            """,
-            (str(source_pdf), source_pdf.stat().st_size),
-        )
-
-    client.post("/api/auth/login", json={"username": "admin", "password": "Admin@123"})
-    response = client.post(
-        "/api/admin/research-library/ingest",
-        json={"crawler_paper_id": "crawler-content-paper"},
-    )
-
-    assert response.status_code == 200
-    paper = response.json()
-    content = paper["latest_content"]
-    assert content["extraction_status"] == "completed"
-    assert content["parser_engine"] == "test-converter"
-    artifact_dir = second_brain_dir / "papers" / paper["id"] / "v1"
-    assert (artifact_dir / "source.pdf").read_bytes().startswith(b"%PDF-")
-    assert (artifact_dir / "extracted.md").read_text().startswith("# Extracted paper")
-
-    markdown = client.get(
-        f"/api/admin/research-library/papers/{paper['id']}/content/{content['id']}/markdown"
-    )
-    assert markdown.status_code == 200
-    assert "Evidence text" in markdown.text
-    assert markdown.headers["x-content-type-options"] == "nosniff"
 
 
 def test_upload_missing_submission_returns_404(client: TestClient) -> None:
@@ -689,21 +596,35 @@ def test_analyze_submission_extracts_docx_citations_and_references(client: TestC
     assert len(listed["analyses"]) == 1
 
 
-def test_analyze_unsupported_file_records_uncertainty(client: TestClient) -> None:
+def test_analyze_plain_text_draft_extracts_references(client: TestClient) -> None:
+    """Every format the upload accepts must reach real extraction.
+
+    A .txt or .md draft is converted to a Markdown review copy on upload and
+    parsed from there. Before this, non-DOCX uploads were accepted and then
+    recorded as unsupported, so a student could submit a draft that was never
+    actually checked.
+    """
     create_response = client.post(
         "/api/submissions",
         json={
-            "title": "Unsupported Parser Test",
+            "title": "Plain Text Parser Test",
             "student_name": "Aina Student",
-            "student_email": "aina-unsupported@example.com",
+            "student_email": "aina-plaintext@example.com",
             "supervisor_name": "Dr Review",
-            "supervisor_email": "review-unsupported@example.com",
+            "supervisor_email": "review-plaintext@example.com",
         },
     )
     submission = create_response.json()
+    draft = (
+        "# Draft\n\n"
+        "Attention mechanisms underpin modern language models (Vaswani et al., 2017).\n\n"
+        "## References\n\n"
+        "Vaswani, A., & Shazeer, N. (2017). Attention is all you need. NeurIPS. "
+        "https://doi.org/10.48550/arXiv.1706.03762\n"
+    )
     upload_response = client.post(
         f"/api/submissions/{submission['id']}/versions",
-        files={"file": ("draft.txt", b"plain text", "text/plain")},
+        files={"file": ("draft.txt", draft.encode(), "text/plain")},
     )
     assert upload_response.status_code == 200
 
@@ -711,9 +632,42 @@ def test_analyze_unsupported_file_records_uncertainty(client: TestClient) -> Non
 
     assert analyze_response.status_code == 200
     analysis = analyze_response.json()
+    assert analysis["status"] in {"parsed", "needs_review"}
+    assert analysis["source_format"] == "txt"
+    assert analysis["citation_count"] >= 1
+    assert analysis["reference_count"] == 1
+    assert analysis["references"][0]["doi"] == "10.48550/arXiv.1706.03762"
+
+
+def test_analyze_records_uncertainty_when_conversion_failed(client: TestClient) -> None:
+    """A file that could not be read must not look like a file with nothing wrong."""
+    create_response = client.post(
+        "/api/submissions",
+        json={
+            "title": "Unconvertible Draft Test",
+            "student_name": "Aina Student",
+            "student_email": "aina-unconvertible@example.com",
+            "supervisor_name": "Dr Review",
+            "supervisor_email": "review-unconvertible@example.com",
+        },
+    )
+    submission = create_response.json()
+    # Not a real PDF, so Markdown conversion fails - the same state a genuine
+    # PDF reaches on a host without the optional Docling extra installed.
+    upload_response = client.post(
+        f"/api/submissions/{submission['id']}/versions",
+        files={"file": ("draft.pdf", b"not really a pdf", "application/pdf")},
+    )
+    assert upload_response.status_code == 200
+    assert upload_response.json()["versions"][0]["markdown_status"] != "converted"
+
+    analyze_response = client.post(f"/api/submissions/{submission['id']}/analyze")
+
+    assert analyze_response.status_code == 200
+    analysis = analyze_response.json()
     assert analysis["status"] == "failed"
-    assert "unsupported_document_format" in analysis["uncertainty_flags"]
-    assert "docx_required_for_mvp_parser" in analysis["uncertainty_flags"]
+    assert "markdown_conversion_unavailable" in analysis["uncertainty_flags"]
+    assert analysis["reference_count"] == 0
 
 
 def test_verify_references_matches_crossref_metadata(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -867,6 +821,10 @@ def test_score_high_risk_routes_to_priority_review(client: TestClient) -> None:
 def test_review_queue_lists_and_shows_flagged_evidence(client: TestClient) -> None:
     submission_id = _create_review_required_submission(client)
 
+    # The student who owns the draft cannot read the supervisor's queue.
+    assert client.get("/api/review-queue").status_code == 403
+
+    _sign_in_supervisor(client, email="review-reference@example.com")
     queue_response = client.get("/api/review-queue")
 
     assert queue_response.status_code == 200
@@ -887,7 +845,7 @@ def test_review_queue_lists_and_shows_flagged_evidence(client: TestClient) -> No
 
 def test_review_decision_requires_comments_for_revision(client: TestClient) -> None:
     _create_review_required_submission(client)
-    queue_item_id = client.get("/api/review-queue").json()["items"][0]["id"]
+    queue_item_id = _open_queue_as_supervisor(client)[0]["id"]
 
     response = client.post(
         f"/api/review-queue/{queue_item_id}/decision",
@@ -905,7 +863,7 @@ def test_review_decision_requires_comments_for_revision(client: TestClient) -> N
 
 def test_review_decision_persists_and_audits(client: TestClient) -> None:
     submission_id = _create_review_required_submission(client)
-    queue_item_id = client.get("/api/review-queue").json()["items"][0]["id"]
+    queue_item_id = _open_queue_as_supervisor(client)[0]["id"]
 
     decision_response = client.post(
         f"/api/review-queue/{queue_item_id}/decision",
@@ -941,23 +899,28 @@ def test_review_decision_persists_and_audits(client: TestClient) -> None:
     assert submission_response.json()["status"] == "revision_required"
 
     for connection in get_connection():
+        # Select the event by name, not by "the most recent one". Recording a
+        # decision writes several events inside one transaction, so they share a
+        # created_at to the microsecond and ORDER BY created_at cannot separate
+        # them - the same tie that let the wrong verification row reach students.
         audit = connection.execute(
             """
-            SELECT action, details_json
+            SELECT action, details_json, actor_user_id
             FROM audit_events
-            WHERE entity_type = 'expert_decision'
-            ORDER BY created_at DESC
-            LIMIT 1
+            WHERE entity_type = 'expert_decision' AND action = 'expert_decision_recorded'
             """,
         ).fetchone()
-        assert audit["action"] == "expert_decision_recorded"
+        assert audit is not None
         assert audit["details_json"]["decision_type"] == "revision_required"
+        # The decision is attributed to the supervisor who signed in, not to
+        # whatever the request body claimed.
+        assert audit["actor_user_id"] is not None
 
 
 def test_student_feedback_returns_specific_constructive_guidance(client: TestClient) -> None:
     submission_id = _create_review_required_submission(client)
     submission = client.get(f"/api/submissions/{submission_id}").json()
-    queue_item_id = client.get("/api/review-queue").json()["items"][0]["id"]
+    queue_item_id = _open_queue_as_supervisor(client)[0]["id"]
 
     decision_response = client.post(
         f"/api/review-queue/{queue_item_id}/decision",
@@ -1005,7 +968,7 @@ def test_supervisor_dashboard_aggregates_review_and_decision_data(client: TestCl
         supervisor_email="dashboard-supervisor@example.com",
     )
     decided_submission = client.get(f"/api/submissions/{decided_submission_id}").json()
-    queue_items = client.get("/api/review-queue").json()["items"]
+    queue_items = _open_queue_as_supervisor(client, supervisor_email="dashboard-supervisor@example.com")
     queue_item_id = next(
         item["id"] for item in queue_items if item["submission_id"] == decided_submission_id
     )
@@ -1108,6 +1071,23 @@ def _create_analyzed_submission(
     analyze_response = client.post(f"/api/submissions/{submission['id']}/analyze")
     assert analyze_response.status_code == 200
     return submission["id"]
+
+
+
+def _open_queue_as_supervisor(
+    client: TestClient,
+    *,
+    supervisor_email: str = "review-reference@example.com",
+) -> list[dict]:
+    """Switch to the supervisor's session and return their review queue.
+
+    The queue is scoped to the signed-in supervisor now, so reaching it as the
+    student - which is what these tests used to do implicitly - is a 403.
+    """
+    _sign_in_supervisor(client, email=supervisor_email)
+    response = client.get("/api/review-queue")
+    assert response.status_code == 200, response.text
+    return response.json()["items"]
 
 
 def _create_review_required_submission(
@@ -1412,3 +1392,151 @@ def _mark_one_reference_not_found(submission_id: str) -> None:
                 '["crossref_not_found"]',
             ),
         )
+
+
+# ---------------------------------------------------------------------------
+# Scoring idempotency and version scoping
+# ---------------------------------------------------------------------------
+
+
+def test_rescoring_does_not_add_a_second_queue_item(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A supervisor's queue must not refill with duplicates of the same draft.
+
+    Scoring used to insert a new pending review_queue_items row on every call,
+    so re-running it - or an unauthenticated caller doing so - silently created
+    more review work for a draft already in the queue.
+    """
+    _install_fake_crossref(monkeypatch)
+    submission_id = _create_analyzed_submission(
+        client,
+        student_email="aina-idempotent@example.com",
+        supervisor_email="review-idempotent@example.com",
+    )
+    client.post(f"/api/submissions/{submission_id}/verify-references")
+
+    first = client.post(f"/api/submissions/{submission_id}/score")
+    second = client.post(f"/api/submissions/{submission_id}/score")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    first_item = first.json()["review_queue_item"]
+    second_item = second.json()["review_queue_item"]
+    assert first_item is not None
+    # Same queue item, re-pointed at the newer assessment rather than duplicated.
+    assert second_item["id"] == first_item["id"]
+
+    queue = _open_queue_as_supervisor(client, supervisor_email="review-idempotent@example.com")
+    assert len([item for item in queue if item["submission_id"] == submission_id]) == 1
+
+
+def test_scoring_refuses_when_the_current_version_is_not_analyzed(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a resubmission, scoring must not fall back to the replaced version.
+
+    The old behaviour scored whatever was parsed most recently for the
+    submission, so a supervisor could be shown a risk assessment for a draft the
+    student had already replaced, labelled as the current standing.
+    """
+    _install_fake_crossref(monkeypatch)
+    submission_id = _create_analyzed_submission(
+        client,
+        student_email="aina-resubmit@example.com",
+        supervisor_email="review-resubmit@example.com",
+    )
+    client.post(f"/api/submissions/{submission_id}/verify-references")
+    assert client.post(f"/api/submissions/{submission_id}/score").status_code == 200
+
+    # Resubmit: the new current version has been uploaded but never analysed.
+    upload = client.post(
+        f"/api/submissions/{submission_id}/versions",
+        files={
+            "file": (
+                "revised.docx",
+                _build_sample_docx(["A revised draft with no references yet."]),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert upload.status_code == 200
+
+    response = client.post(f"/api/submissions/{submission_id}/score")
+
+    assert response.status_code == 409
+    assert "has not been analyzed" in response.json()["detail"]
+
+
+def test_verify_response_carries_the_verification_evidence(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The /verify response must describe the state after verification, not before.
+
+    It used to embed the parsed document as it stood at parse time, so every
+    reference came back with a null latest_verification while the stored rows
+    said otherwise - and the response's own summary counted them.
+    """
+    _install_fake_crossref(monkeypatch)
+    submission_id = _create_analyzed_submission(
+        client,
+        student_email="aina-verify-evidence@example.com",
+        supervisor_email="review-verify-evidence@example.com",
+    )
+
+    response = client.post(f"/api/submissions/{submission_id}/verify")
+
+    assert response.status_code == 200
+    references = response.json()["parsed_document"]["references"]
+    assert references
+    assert all(reference["latest_verification"] is not None for reference in references)
+
+    # And it agrees with what a later read of the stored analysis returns.
+    stored = client.get(f"/api/submissions/{submission_id}/analysis").json()
+    stored_statuses = {
+        reference["id"]: reference["latest_verification"]["status"]
+        for reference in stored["analyses"][0]["references"]
+    }
+    assert {
+        reference["id"]: reference["latest_verification"]["status"] for reference in references
+    } == stored_statuses
+
+
+def test_conversion_banner_is_not_parsed_as_the_student_text(client: TestClient) -> None:
+    """Every upload gets a Markdown review copy carrying a provenance note.
+
+    That note is machine-authored. Parsed as prose it becomes two well-formed
+    sentences, and a supervisor is asked to judge text the system wrote about
+    itself - which also inflates the claim counts the rubric reads.
+    """
+    _sign_in_student(client, "banner@example.com")
+    submission = client.post(
+        "/api/submissions",
+        json={
+            "title": "Banner Exclusion",
+            "student_name": "Banner Student",
+            "student_email": "banner@example.com",
+            "supervisor_name": "Banner Supervisor",
+            "supervisor_email": "banner-supervisor@example.com",
+        },
+    ).json()
+    client.post(
+        f"/api/submissions/{submission['id']}/versions",
+        files={
+            "file": (
+                "draft.md",
+                b"# A Title Line With Enough Words\n\n"
+                b"Supervision load is unevenly distributed across academic staff (Chen, 2019).\n\n"
+                b"References\n\nChen, L. (2019). A paper.\n",
+                "text/markdown",
+            )
+        },
+    )
+    assert client.post(f"/api/submissions/{submission['id']}/analyze").status_code == 200
+    claims = client.post(f"/api/submissions/{submission['id']}/analyze-claims").json()
+
+    texts = [claim["claim_text"] for claim in claims["claims"]]
+    assert not any("VERILEARN review" in text for text in texts), texts
+    assert not any("readable review copy" in text for text in texts), texts
+    # The heading goes too, and the student's own sentence stays.
+    assert texts == ["Supervision load is unevenly distributed across academic staff (Chen, 2019)."]

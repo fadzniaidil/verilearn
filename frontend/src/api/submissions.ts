@@ -1,3 +1,4 @@
+import { readApiError } from './errors'
 export type ThesisVersion = {
   id: string
   version_number: number
@@ -10,6 +11,22 @@ export type ThesisVersion = {
   markdown_engine: string | null
   markdown_warnings: string[]
   markdown_error: string | null
+  /** The Claude hallucination check on this draft.
+   *
+   *  Five states, because "nobody has checked this" and "the check found
+   *  nothing" must never read the same on screen:
+   *    not_started - uploaded before automatic checking existed
+   *    queued      - upload accepted, the check has not begun
+   *    running     - the model is being called
+   *    complete    - finished (read `verification_error` for stages inside the
+   *                  run that could not execute)
+   *    failed      - could not complete; the draft is unverified and was routed
+   *                  to supervisor review */
+  verification_state: 'not_started' | 'queued' | 'running' | 'complete' | 'failed'
+  verification_started_at: string | null
+  verification_finished_at: string | null
+  /** Plain language, written for the student to read. */
+  verification_error: string | null
   uploaded_at: string
 }
 
@@ -52,7 +69,11 @@ export type ReferenceDetail = {
   bibliography_index: number
   extraction_confidence: number
   uncertainty_flags: string[]
+  /** Always the Crossref record. */
   latest_verification: ReferenceVerificationDetail | null
+  /** The AI's separate opinion on whether the work looks real. Kept apart from
+      the Crossref record so neither hides the other's evidence. */
+  plausibility_assessment: ReferenceVerificationDetail | null
 }
 
 export type ReferenceVerificationDetail = {
@@ -108,6 +129,23 @@ export type RubricScoreDetail = {
   total_score: number
   explanation: Record<string, string>
   created_at: string
+  /* Supervisor corrections, newest first. The scores above always remain the
+     engine's own output - an override sits beside it, never over it. */
+  overrides: RubricScoreOverrideDetail[]
+}
+
+export type RubricScoreOverrideDetail = {
+  id: string
+  rubric_score_id: string
+  expert_decision_id: string | null
+  supervisor_id: string | null
+  existence_score: number
+  credibility_score: number
+  relevance_score: number
+  accuracy_score: number
+  total_score: number
+  reason: string
+  created_at: string
 }
 
 export type RiskAssessmentDetail = {
@@ -121,6 +159,10 @@ export type RiskAssessmentDetail = {
   priority: string
   explanation: string
   uncertainty_flags: string[]
+  /* The confidence threshold in force when this was routed. null on rows written
+     before provenance was recorded - not backfilled, because inventing a
+     threshold for a past decision is worse than admitting it is unknown. */
+  high_confidence_threshold: number | null
   created_at: string
 }
 
@@ -234,6 +276,30 @@ export type ClaimAnalysisRun = {
   claims: ClaimDetail[]
 }
 
+export type HallucinationSummary = {
+  references_total: number
+  references_confirmed: number
+  references_assessed_for_fabrication: number
+  references_likely_fabricated: number
+  references_indeterminate: number
+  claims_total: number
+  claims_requiring_review: number
+  claims_flagged_possible_hallucination: number
+}
+
+/** Result of `POST /api/submissions/{id}/verify` — stage 02 run end to end. */
+export type VerificationRunResult = {
+  submission_id: string
+  parsed_document: ParsedDocumentDetail | null
+  plausibility_assessments: ReferenceVerificationDetail[]
+  claim_analysis: ClaimAnalysisRun | null
+  scoring: ScoringResult | null
+  summary: HallucinationSummary
+  stages_failed: string[]
+  notes: string[]
+  requires_human_review: boolean
+}
+
 export type CreateSubmissionPayload = {
   title: string
   student_name: string
@@ -312,8 +378,7 @@ export async function fetchThesisVersionMarkdown(
   )
 
   if (!response.ok) {
-    const message = await response.text()
-    throw new Error(message || `Markdown failed with status ${response.status}`)
+    throw new Error(await readApiError(response, `Markdown failed with status ${response.status}`))
   }
 
   return response.text()
@@ -331,6 +396,16 @@ export async function convertThesisVersionMarkdown(
   )
 
   return parseResponse<SubmissionDetail>(response)
+}
+
+export async function runAIVerification(
+  submissionId: string,
+): Promise<VerificationRunResult> {
+  const response = await fetch(`/api/submissions/${submissionId}/verify`, {
+    method: 'POST',
+  })
+
+  return parseResponse<VerificationRunResult>(response)
 }
 
 export async function analyzeSubmission(

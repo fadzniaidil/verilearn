@@ -55,3 +55,59 @@ def test_ai_conflict_never_overrides_deterministic_evidence_silently() -> None:
     assert evidence["factuality_status"] == "conflicting"
     assert "ai_deterministic_conflict" in evidence["uncertainty_flags"]
     assert evidence["evidence_json"]["ai_assessment"]["prompt_version"] == "ingested-paper-grounding-v1"
+
+
+def test_ai_budget_prioritises_the_least_certain_claims() -> None:
+    """A model opinion costs a CLI round trip, so unsupported claims go first."""
+    from app.services.claims.analysis import ExtractedClaim, _prioritise_for_ai
+
+    def item(support: str, consistency: str, paragraph: int):
+        claim = ExtractedClaim(
+            text="c", paragraph_index=paragraph, sentence_index=0,
+            claim_type="factual", confidence=0.5, consistency=consistency,
+        )
+        return ("id", claim, {"support_status": support})
+
+    supported_late = item("supported", "consistent", 9)
+    supported_conflict = item("supported", "possible_conflict", 5)
+    unsupported = item("unsupported", "consistent", 7)
+
+    ordered = _prioritise_for_ai([supported_late, supported_conflict, unsupported])
+
+    assert ordered[0] is unsupported
+    assert ordered[1] is supported_conflict
+    assert ordered[2] is supported_late
+    # Sorting, not filtering: a small thesis still gets every claim assessed.
+    assert len(ordered) == 3
+
+
+def test_headings_are_not_scored_as_claims() -> None:
+    """A heading is a label, not an assertion the student is making.
+
+    Markdown markers are stripped long before the claim extractor runs, so a
+    title arrives looking like ordinary text. Left in, a supervisor is asked to
+    judge the thesis title as an unsupported claim.
+    """
+    claims = _extract_claims(
+        "Supervisor Workload Modelling in Postgraduate Programmes\n\n"
+        "Postgraduate supervision load is unevenly distributed across academic staff.\n\n"
+    )
+
+    assert [claim.text for claim in claims] == [
+        "Postgraduate supervision load is unevenly distributed across academic staff."
+    ]
+
+
+def test_a_cited_sentence_survives_a_missing_full_stop() -> None:
+    """The heading rule must not cost a real claim.
+
+    Conversion drops terminal punctuation occasionally, and a claim carrying a
+    citation is prose whatever it ends with - dropping it would hide exactly the
+    kind of sentence this product exists to check.
+    """
+    claims = _extract_claims(
+        "Supervisory capacity should be modelled as a queueing problem (Alvarez, 2021)\n\n"
+    )
+
+    assert len(claims) == 1
+    assert claims[0].confidence == 0.9

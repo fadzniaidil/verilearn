@@ -12,11 +12,20 @@ from app.schemas.analysis import (
 from app.schemas.review import (
     ExpertDecisionCreate,
     ExpertDecisionDetail,
+    ReferenceVerdictDetail,
     ReviewQueueDetail,
     ReviewQueueList,
     ReviewQueueSummary,
+    ReferenceCrawlRecommendationDetail,
 )
-from app.schemas.scoring import RiskAssessmentDetail, RubricScoreDetail
+from app.schemas.scoring import (
+    RiskAssessmentDetail,
+    RubricScoreDetail,
+    RubricScoreOverrideDetail,
+)
+from app.services.review.comments import list_review_comments
+from app.services.review.coverage import get_check_coverage
+from app.services.review.overrides import list_rubric_overrides
 from app.services.feedback import create_feedback_for_decision
 from app.services.claims import get_latest_claim_analysis
 
@@ -25,11 +34,38 @@ class ReviewAlreadyDecidedError(Exception):
     """Raised when an expert tries to replace an existing final decision."""
 
 
+class UnknownReferenceVerdictError(Exception):
+    """A verdict named a reference that is not part of the draft under review.
+
+    Rejected rather than skipped: a silently dropped verdict would leave the
+    supervisor believing they recorded a judgement that was never stored.
+    """
+
+    def __init__(self, reference_ids: list[str]) -> None:
+        super().__init__(", ".join(reference_ids))
+        self.reference_ids = reference_ids
+
+
 def _new_id() -> str:
     return str(uuid4())
 
 
-def list_review_queue(connection: Connection) -> ReviewQueueList:
+def list_review_queue(
+    connection: Connection,
+    *,
+    supervisor_id: str | None = None,
+) -> ReviewQueueList:
+    """The open review queue, optionally scoped to one supervisor's own students.
+
+    The queue names students and their thesis titles, so an unscoped list is a
+    roster of everyone under review. Callers pass the authenticated supervisor's
+    id; None is the unscoped list and is for roles explicitly allowed to see it.
+
+    A scoped list covers both roles the supervisor can hold: items they decide
+    as main supervisor, and items they advise on as co-supervisor. Each row
+    carries `viewer_role` so the two are distinguishable on screen - an adviser
+    must not be offered decision controls that would be refused.
+    """
     rows = connection.execute(
         """
         SELECT
@@ -45,7 +81,12 @@ def list_review_queue(connection: Connection) -> ReviewQueueList:
           rs.total_score,
           rqi.reason,
           rqi.created_at,
-          rqi.updated_at
+          rqi.updated_at,
+          CASE
+            WHEN %s::text IS NULL THEN NULL
+            WHEN s.supervisor_id = %s THEN 'main'
+            ELSE 'co'
+          END AS viewer_role
         FROM review_queue_items rqi
         JOIN submissions s ON s.id = rqi.submission_id
         JOIN users student ON student.id = s.student_id
@@ -53,15 +94,37 @@ def list_review_queue(connection: Connection) -> ReviewQueueList:
         JOIN risk_assessments ra ON ra.id = rqi.risk_assessment_id
         JOIN rubric_scores rs ON rs.id = ra.rubric_score_id
         WHERE rqi.status IN ('pending', 'in_review')
-        ORDER BY
-          CASE rqi.priority WHEN 'high' THEN 0 ELSE 1 END,
-          rqi.created_at ASC
+          AND (
+            %s::text IS NULL
+            OR s.supervisor_id = %s
+            OR EXISTS (
+              SELECT 1 FROM student_supervisor_assignments a
+              WHERE a.student_id = s.student_id
+                AND a.supervisor_id = %s
+                AND a.is_active
+            )
+          )
+        -- A queue is time-sensitive work: newest arrivals lead by default.
+        -- Reviewers may choose a risk or score order in the client table.
+        ORDER BY rqi.created_at DESC
         """,
+        (
+            supervisor_id,
+            supervisor_id,
+            supervisor_id,
+            supervisor_id,
+            supervisor_id,
+        ),
     ).fetchall()
     return ReviewQueueList(items=[ReviewQueueSummary(**row) for row in rows])
 
 
-def get_review_queue_detail(connection: Connection, review_queue_item_id: str) -> ReviewQueueDetail:
+def get_review_queue_detail(
+    connection: Connection,
+    review_queue_item_id: str,
+    *,
+    viewer_role: str | None = None,
+) -> ReviewQueueDetail:
     item = _get_review_queue_summary(connection, review_queue_item_id)
     if item is None:
         raise KeyError(review_queue_item_id)
@@ -75,6 +138,8 @@ def get_review_queue_detail(connection: Connection, review_queue_item_id: str) -
         (review_queue_item_id,),
     ).fetchone()["risk_assessment_id"]
 
+    item.viewer_role = viewer_role
+
     return ReviewQueueDetail(
         item=item,
         parsed_document=_get_parsed_document(connection, parsed_document_id),
@@ -82,14 +147,158 @@ def get_review_queue_detail(connection: Connection, review_queue_item_id: str) -
         risk_assessment=_get_risk_assessment(connection, risk_assessment_id),
         decisions=_get_decisions(connection, review_queue_item_id),
         claim_analysis=get_latest_claim_analysis(connection, parsed_document_id),
+        check_coverage=get_check_coverage(connection, parsed_document_id),
+        crawl_recommendations=_get_crawl_recommendations(connection, parsed_document_id),
+        comments=list_review_comments(connection, review_queue_item_id).comments,
+        council_deliberations=_get_council_deliberations(connection, item.submission_id),
     )
+
+
+def _get_crawl_recommendations(
+    connection: Connection, parsed_document_id: str
+) -> list[ReferenceCrawlRecommendationDetail]:
+    # Scoped to the reviewed parse: a submission re-analysed several times
+    # holds one recommendation per stored copy of each reference.
+    rows = connection.execute(
+        """
+        SELECT rcr.reference_id, dr.bibliography_index,
+               dr.title AS submitted_title, dr.raw_text AS submitted_raw_text,
+               rcr.source_db, rcr.candidate_title, rcr.candidate_doi,
+               rcr.candidate_authors_json, rcr.candidate_year, rcr.candidate_url,
+               rcr.match_confidence, rcr.status, rcr.created_at,
+               COALESCE((rcr.evidence_json->>'candidate_count_checked')::integer, 0)
+                 AS candidate_count_checked,
+               rcr.evidence_json->>'best_candidate_title' AS best_candidate_title,
+               rcr.evidence_json->>'best_candidate_source' AS best_candidate_source,
+               (rcr.evidence_json->>'best_match_confidence')::double precision
+                 AS best_match_confidence,
+               rcr.evidence_json->>'best_candidate_url' AS best_candidate_url,
+               rcr.evidence_json->>'candidate_full_text_url' AS candidate_full_text_url,
+               rcr.evidence_json->>'candidate_copy_kind' AS candidate_copy_kind,
+               rcr.evidence_json->>'candidate_copy_label' AS candidate_copy_label
+        FROM reference_crawl_recommendations rcr
+        JOIN document_references dr ON dr.id = rcr.reference_id
+        WHERE dr.parsed_document_id = %s
+        ORDER BY dr.bibliography_index ASC
+        """,
+        (parsed_document_id,),
+    ).fetchall()
+    return [
+        ReferenceCrawlRecommendationDetail(
+            **{**row, "candidate_authors": row.pop("candidate_authors_json") or []}
+        )
+        for row in rows
+    ]
+
+
+def _record_reference_verdicts(
+    connection: Connection,
+    *,
+    expert_decision_id: str,
+    parsed_document_id: str,
+    verdicts: list,
+) -> None:
+    """Store what the supervisor made of each automated reference assertion.
+
+    The AI asserts per reference and the expert decision is per submission, so
+    without these rows nothing records which flags a human actually accepted.
+    That gap is what makes detection rate, false-positive rate, and AI/expert
+    agreement uncomputable - see docs/improvement/02-capability-gaps.md.
+
+    Only references belonging to the reviewed parsed document are accepted: a
+    verdict must be about the draft under review, not an id from elsewhere.
+    Unknown ids are rejected rather than ignored, because a silently dropped
+    verdict would leave the supervisor believing they recorded one.
+
+    The automated verdict being judged is copied onto the row. The verification
+    rows are immutable, but a later run adds new ones, and freezing the assessed
+    status keeps "what did the supervisor respond to" answerable later.
+    """
+    if not verdicts:
+        return
+
+    rows = connection.execute(
+        """
+        SELECT
+          dr.id AS reference_id,
+          rv.id AS verification_id,
+          rv.source,
+          rv.status
+        FROM document_references dr
+        LEFT JOIN LATERAL (
+          SELECT id, source, status
+          FROM reference_verifications rv
+          WHERE rv.reference_id = dr.id
+          ORDER BY
+            -- Crossref is the primary record; the AI row is a second opinion on
+            -- top of it, so it is the one a verdict is understood to judge when
+            -- both exist.
+            CASE rv.source WHEN 'ai_plausibility' THEN 0 ELSE 1 END,
+            rv.created_at DESC,
+            rv.id DESC
+          LIMIT 1
+        ) rv ON TRUE
+        WHERE dr.parsed_document_id = %s
+        """,
+        (parsed_document_id,),
+    ).fetchall()
+    assessed = {row["reference_id"]: row for row in rows}
+
+    unknown = [verdict.reference_id for verdict in verdicts if verdict.reference_id not in assessed]
+    if unknown:
+        raise UnknownReferenceVerdictError(unknown)
+
+    for verdict in verdicts:
+        row = assessed[verdict.reference_id]
+        connection.execute(
+            """
+            INSERT INTO reference_review_verdicts (
+              id, expert_decision_id, reference_id, reference_verification_id,
+              assessed_source, assessed_status, verdict, note
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                _new_id(),
+                expert_decision_id,
+                verdict.reference_id,
+                row["verification_id"],
+                row["source"],
+                row["status"],
+                verdict.verdict,
+                verdict.note,
+            ),
+        )
+
+
+def list_reference_verdicts(connection: Connection, expert_decision_id: str) -> list[dict]:
+    return connection.execute(
+        """
+        SELECT id, expert_decision_id, reference_id, reference_verification_id,
+               assessed_source, assessed_status, verdict, note, created_at
+        FROM reference_review_verdicts
+        WHERE expert_decision_id = %s
+        ORDER BY created_at ASC, id ASC
+        """,
+        (expert_decision_id,),
+    ).fetchall()
 
 
 def create_expert_decision(
     connection: Connection,
     review_queue_item_id: str,
     payload: ExpertDecisionCreate,
+    *,
+    supervisor_id: str | None = None,
 ) -> ExpertDecisionDetail:
+    """Record an academic decision.
+
+    `supervisor_id` comes from the authenticated session and is the authority on
+    who decided. The supervisor name and email in the payload remain accepted for
+    the older non-authenticated callers and tests, but a session identity always
+    wins: an audit trail that can be told who decided by the request body is not
+    an audit trail.
+    """
     decision_id = _new_id()
     comments = payload.comments or "Approved by supervisor review."
     submission_status = {
@@ -101,7 +310,8 @@ def create_expert_decision(
     with connection.transaction():
         queue_item = connection.execute(
             """
-            SELECT rqi.id, rqi.submission_id, rqi.risk_assessment_id, rqi.status, ra.routing_decision
+            SELECT rqi.id, rqi.submission_id, rqi.parsed_document_id, rqi.risk_assessment_id,
+                   rqi.status, ra.routing_decision
             FROM review_queue_items rqi
             JOIN risk_assessments ra ON ra.id = rqi.risk_assessment_id
             WHERE rqi.id = %s
@@ -114,8 +324,11 @@ def create_expert_decision(
         if queue_item["status"] == "decided":
             raise ReviewAlreadyDecidedError(review_queue_item_id)
 
-        supervisor_id = None
-        if payload.supervisor_email:
+        # No re-initialisation here: supervisor_id is the authenticated caller,
+        # passed in by the route. Resetting it to None - as this line used to -
+        # silently discarded the session identity and fell back to whatever the
+        # request body claimed, which is the opposite of the intended rule.
+        if supervisor_id is None and payload.supervisor_email:
             supervisor_id = _upsert_supervisor(
                 connection,
                 name=payload.supervisor_name or payload.supervisor_email,
@@ -178,6 +391,12 @@ def create_expert_decision(
                 "overrides_routing": overrides_routing,
             },
         )
+        _record_reference_verdicts(
+            connection,
+            expert_decision_id=decision_id,
+            parsed_document_id=queue_item["parsed_document_id"],
+            verdicts=payload.reference_verdicts,
+        )
         feedback_id = create_feedback_for_decision(
             connection,
             expert_decision_id=decision_id,
@@ -185,6 +404,7 @@ def create_expert_decision(
             risk_assessment_id=queue_item["risk_assessment_id"],
             decision_type=payload.decision_type,
             decision_comments=comments,
+            actor_user_id=supervisor_id,
         )
         _insert_audit_event(
             connection,
@@ -356,7 +576,13 @@ def _get_rubric_score_for_risk(connection: Connection, risk_assessment_id: str) 
         """,
         (risk_assessment_id,),
     ).fetchone()
-    return RubricScoreDetail(**row)
+    return RubricScoreDetail(
+        **row,
+        overrides=[
+            RubricScoreOverrideDetail(**override)
+            for override in list_rubric_overrides(connection, row["id"])
+        ],
+    )
 
 
 def _get_risk_assessment(connection: Connection, risk_assessment_id: str) -> RiskAssessmentDetail:
@@ -373,6 +599,7 @@ def _get_risk_assessment(connection: Connection, risk_assessment_id: str) -> Ris
           priority,
           explanation,
           uncertainty_flags,
+          high_confidence_threshold,
           created_at
         FROM risk_assessments
         WHERE id = %s
@@ -401,7 +628,16 @@ def _get_decisions(connection: Connection, review_queue_item_id: str) -> list[Ex
         """,
         (review_queue_item_id,),
     ).fetchall()
-    return [ExpertDecisionDetail(**row) for row in rows]
+    return [
+        ExpertDecisionDetail(
+            **row,
+            reference_verdicts=[
+                ReferenceVerdictDetail(**verdict)
+                for verdict in list_reference_verdicts(connection, row["id"])
+            ],
+        )
+        for row in rows
+    ]
 
 
 def _get_decision(connection: Connection, decision_id: str) -> ExpertDecisionDetail:
@@ -422,7 +658,13 @@ def _get_decision(connection: Connection, decision_id: str) -> ExpertDecisionDet
         """,
         (decision_id,),
     ).fetchone()
-    return ExpertDecisionDetail(**row)
+    return ExpertDecisionDetail(
+        **row,
+        reference_verdicts=[
+            ReferenceVerdictDetail(**verdict)
+            for verdict in list_reference_verdicts(connection, decision_id)
+        ],
+    )
 
 
 def _upsert_supervisor(connection: Connection, *, name: str, email: str) -> str:
@@ -472,3 +714,20 @@ def _insert_audit_event(
         """,
         (_new_id(), actor_user_id, entity_id, action, json.dumps(details)),
     )
+
+
+def _get_council_deliberations(connection: Connection, submission_id: str) -> list:
+    """Every council escalation recorded for this submission.
+
+    Scoped to the submission rather than the queue item: a deliberation is about
+    a reference, and the same reference survives across versions and review
+    rounds. Tying it to one queue item would hide a reading the supervisor
+    already paid for.
+    """
+    from app.schemas.review import CouncilDeliberationDetail
+    from app.services.council import list_deliberations
+
+    return [
+        CouncilDeliberationDetail(**row)
+        for row in list_deliberations(connection, submission_id=submission_id)
+    ]

@@ -2,17 +2,48 @@
 
 ## Stable Project Context
 
-Optional external AI claim-evidence assessment requires both
-`AI_CLAIM_ANALYSIS_ENABLED=true` and `OPENAI_API_KEY`. The deterministic analyzer remains
-the fallback. Only bounded claim/citation/reference metadata is transmitted; disagreements
-and low-confidence outputs route to supervisor review. Provider, model, and prompt version
-are stored in the existing claim evidence JSON.
+The Second Brain is the Obsidian vault at `research_project/second-brain`, read in place
+from `SECOND_BRAIN_VAULT_DIR`. VERILEARN reads; that vault's own CLI writes. The
+`research_library_*` tables were dropped in migration 030 — do not reintroduce a database
+catalogue or ingestion endpoints. Paper notes give metadata and DOI; each note's `source_md`
+gives the full text excerpts come from.
 
-AI provider settings are managed by admins through `/api/admin/ai-settings`. Stored API keys
-are encrypted with PostgreSQL `pgcrypto` and require `AI_SETTINGS_ENCRYPTION_KEY`; keys are
-never returned to the UI. Supported providers are OpenAI, Anthropic Claude, and Ollama
-Cloud. Ollama Cloud defaults to `https://ollama.com` and `gpt-oss:120b`, authenticates with
-a bearer key, and uses the native structured chat API.
+Two things to remember about the vault's evidence quality: every note is currently
+`review_status: ai-generated` with `evidence_strength: low`, and grounding an AI
+hallucination check on AI-written notes is weaker than it looks — which is why
+`review_status` travels with every excerpt through to the supervisor. And the vault is
+optional: when unattached, grounded checks report themselves unverified rather than clean.
+
+AI verification uses local CLI providers only, run as subprocesses through
+`services/ai_cli.py`: the Claude Code CLI (`claude_cli`, default) and, since migration 036,
+the Codex CLI (`codex_cli`). Both are kept deliberately (user decision, 2026-10-08). The HTTP providers (OpenAI, Anthropic, Ollama) were
+removed in migration 029, along with `encrypted_api_key` and `AI_SETTINGS_ENCRYPTION_KEY`.
+The application stores no AI credential of any kind.
+
+The consequence to remember: the `claude` binary must be installed and signed in **for the
+process running the backend**. This is why the project has no container runtime: a
+containerised backend cannot reach a signed-in CLI. When it is unavailable the behaviour
+is deliberate and visible — the run adds an explicit note and marks the stage failed, so an
+unchecked reference is never mistaken for a clean one.
+
+Gate AI work on `RuntimeAIConfig.is_ready`, never on a key. Only bounded
+claim/citation/reference metadata and ingested-paper excerpts are transmitted; disagreements
+and low-confidence outputs route to supervisor review. Provider, model, and prompt version
+are stored in the claim evidence JSON. Admin settings live at `/api/admin/ai-settings`
+(model and enablement only).
+
+Model: this deployment runs **`claude-sonnet-5`**. It was switched to `claude-opus-5` on
+2026-09-22 and back to Sonnet on 2026-09-23 at the user's request; both were verified with
+Test connection. The value lives in `ai_provider_settings`, so it is database state, not
+code - the fallbacks in `core/config.py`, migration 029, and `.env.example` also say
+`claude-sonnet-5` and apply only when no settings row exists. The model string is passed
+straight to `claude --model` with no allowlist, so a typo saves cleanly and only fails when
+verification runs; use Test connection after changing it.
+
+Observed difference while Opus was set, on the same four references: Sonnet returned
+confidence 0.35-0.40 with generic wording; Opus returned 0.50 and checked volume-against-year
+consistency for the journal. Both correctly declined to assert fabrication. Worth knowing if
+the check's reasoning quality ever becomes the constraint.
 
 AI hallucination analysis is ingestion-first: retrieve bounded excerpts from non-rejected,
 successfully extracted research-library papers; call AI only for grounded claims; require the
@@ -235,6 +266,10 @@ Planned endpoints:
 
 ## Open Decisions
 
+Current frontend visual direction (2026-09-25): `frontend/src/workspace.css` overrides the
+legacy styling with the Clear evidence palette and component treatments. See
+`docs/frontend-design.md`; retain labelled risk states and human review controls.
+
 - How to replace MVP demo login with production authentication, password/session handling, and backend authorization enforcement.
 - Whether low-risk auto-approval should be enabled immediately or only after validation data is collected.
 - What confidence threshold should trigger HITL review.
@@ -242,4 +277,4 @@ Planned endpoints:
 - How expert overrides should influence future scoring or model improvement.
 # Repository research-paper corpus
 
-The admin/supervisor Research papers page reads the 132 supplied Markdown papers from `backend/second_brain_seed/paper_md`. Keep this immutable seed outside `backend/storage`, because Docker mounts a named volume over `/app/storage`. Markdown must remain read-only and rendered as escaped text unless a strictly sanitized renderer is introduced.
+The admin/supervisor Research papers page reads the 132 supplied Markdown papers from `backend/second_brain_seed/paper_md`. Keep this immutable seed outside `backend/storage`. Markdown must remain read-only and rendered as escaped text unless a strictly sanitized renderer is introduced.

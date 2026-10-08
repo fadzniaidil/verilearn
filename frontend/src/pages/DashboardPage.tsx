@@ -33,25 +33,64 @@ export function DashboardPage({
   const hasSubmission = Boolean(submission)
   const hasAnalysis = Boolean(latestAnalysis)
   const hasScore = Boolean(scoringResult)
+  const latestVersion = submission?.versions.at(-1) ?? null
+  const hasDraft = Boolean(submission?.current_version_id && latestVersion)
+  const verificationState = latestVersion?.verification_state ?? 'not_started'
+  const references = latestAnalysis?.references ?? []
+  const hasReferenceResults =
+    references.length > 0 && references.every((reference) => reference.latest_verification !== null)
+  const unresolvedReferences = references.filter(
+    (reference) => reference.latest_verification?.status !== 'verified',
+  )
+  const fallbackEvidenceComplete =
+    unresolvedReferences.length > 0 &&
+    unresolvedReferences.every((reference) => reference.plausibility_assessment !== null)
 
-  /* The six stages of the cycle, resolved against what this account has done.
-     Stage 06 re-enters stage 01: a revision is a new version, never an
-     overwrite, so the loop never reports itself "finished". */
-  const stageDone = [hasSubmission, hasAnalysis, hasAnalysis, hasScore, false, false]
-  const currentStage = stageDone.indexOf(false)
+  /* This tracker is deliberately derived from persisted work rather than a
+     generic "workflow complete" flag. In particular, parsing a draft is not
+     proof that Crossref verification, fallback evidence assessment, or routing
+     completed. */
   const stages: WorkflowStep[] = [
-    'Submission',
-    'AI verification',
-    'Reference crawl',
-    'Risk routing',
-    'Supervisor review',
-    'Reflection',
-  ].map((label, index) => ({
-    label,
-    state: stageDone[index] ? 'Done' : index === currentStage ? 'Next' : 'Waiting',
-    complete: stageDone[index],
-    active: index === currentStage,
-  }))
+    { label: 'Submission', state: hasDraft ? 'Draft uploaded' : 'Next', complete: hasDraft, active: !hasDraft },
+    {
+      label: 'AI verification',
+      state:
+        !hasDraft ? 'Waiting' :
+        verificationState === 'complete' ? 'Complete' :
+        verificationState === 'running' ? 'Running' :
+        verificationState === 'queued' ? 'Queued' :
+        verificationState === 'failed' ? 'Needs review' : 'Next',
+      complete: verificationState === 'complete',
+      active: hasDraft && verificationState !== 'complete',
+    },
+    {
+      label: 'Reference crawl',
+      state:
+        verificationState !== 'complete' ? 'Waiting' :
+        references.length === 0 ? 'Needs review' :
+        !hasReferenceResults ? 'Crossref pending' :
+        unresolvedReferences.length === 0 ? 'Crossref complete' :
+        fallbackEvidenceComplete ? 'Fallback checked' : 'Evidence needed',
+      complete:
+        verificationState === 'complete' &&
+        hasReferenceResults &&
+        (unresolvedReferences.length === 0 || fallbackEvidenceComplete),
+      active:
+        verificationState === 'complete' &&
+        (references.length === 0 ||
+          !hasReferenceResults ||
+          (unresolvedReferences.length > 0 && !fallbackEvidenceComplete)),
+    },
+    {
+      label: 'Risk routing',
+      state: hasScore ? 'Complete' : verificationState === 'complete' && hasReferenceResults ? 'Next' : 'Waiting',
+      complete: hasScore,
+      active: !hasScore && verificationState === 'complete' && hasReferenceResults &&
+        (unresolvedReferences.length === 0 || fallbackEvidenceComplete),
+    },
+    { label: 'Supervisor review', state: hasScore ? 'Waiting' : 'Waiting', complete: false, active: false },
+    { label: 'Reflection', state: 'Waiting', complete: false, active: false },
+  ]
 
   /* One sentence naming the single next move, in the vocabulary of the person
      reading it rather than the system's. */
@@ -74,11 +113,36 @@ export function DashboardPage({
           title: 'Start a submission',
           copy: 'Enter your thesis details to open a versioned record. Nothing is analysed until you upload a draft.',
         }
-      : !hasAnalysis
+      : !hasDraft
         ? {
-            title: 'Upload a draft and run the checks',
-            copy: 'Your submission exists but no draft has been analysed yet. Citations and references are read from the uploaded file.',
+            title: 'Upload the first draft',
+            copy: 'The submission record exists, but it has no thesis version yet. Uploading a draft starts the verification cycle.',
           }
+        : verificationState === 'queued' || verificationState === 'running'
+          ? {
+              title: 'AI verification is running',
+              copy: 'The draft is being parsed and checked. The reference crawl will report its own Crossref and fallback-evidence status when this run completes.',
+            }
+          : verificationState === 'failed'
+            ? {
+                title: 'Verification needs supervisor review',
+                copy: latestVersion?.verification_error ?? 'The automated run did not complete, so this draft must be reviewed by a person.',
+              }
+          : !hasAnalysis
+            ? {
+                title: 'Review the verification result',
+                copy: 'The draft has completed its run, but analysis evidence is not loaded in this workspace yet.',
+              }
+            : !hasReferenceResults
+              ? {
+                  title: 'Complete the reference crawl',
+                  copy: 'The draft was parsed, but Crossref evidence is incomplete. Run the reference check before scoring or routing.',
+                }
+              : unresolvedReferences.length > 0 && !fallbackEvidenceComplete
+                ? {
+                    title: 'Gather supporting evidence',
+                    copy: 'Some sources are not confirmed by Crossref. Their fallback evidence must be assessed and shown to a supervisor before the case is settled.',
+                  }
         : !hasScore
           ? {
               title: 'Score the verified references',
@@ -92,25 +156,18 @@ export function DashboardPage({
   return (
     <>
       <PageHeader
-        eyebrow="Role dashboard"
-        title={roleLabels[role]}
-        copy="AI checks support routing. Uncertain and risky academic cases stay with human reviewers."
+        eyebrow={`${roleLabels[role]} overview`}
+        title={`Welcome back, ${session.user.name.split(' ')[0]}`}
+        copy={reviews ? 'Your review work, evidence, and next steps in one place.' : 'Every revision is a step forward. Here’s where your research stands.'}
         aside={
           <span className={`role-mark ${roleOption.accent}`}>{roleOption.initials}</span>
         }
       />
 
-      <section className="mb-6">
-        <h3 className="mb-3 font-[family-name:var(--font-mono)] text-[0.6875rem] uppercase tracking-[0.14em] text-[var(--text-3)]">
-          Where the work is
-        </h3>
-        <WorkflowSteps steps={stages} />
-      </section>
-
       <div className="mb-6 grid gap-4 lg:grid-cols-3">
         {/* The next move gets the emphatic treatment — it is the only thing on
             this screen the reader can act on. */}
-        <section className="rounded-[var(--r-lg)] bg-[var(--ink-900)] p-6 text-[var(--text-inverse)] lg:col-span-2">
+        <section className="dashboard-next text-[var(--text-inverse)] lg:col-span-2">
           <p className="font-[family-name:var(--font-mono)] text-[0.6875rem] uppercase tracking-[0.14em] text-white/45">
             Next
           </p>
@@ -164,6 +221,14 @@ export function DashboardPage({
           )}
         </div>
       </div>
+
+      <section className="dashboard-progress mb-6">
+        <h3 className="mb-2 text-sm font-semibold text-[var(--text)]">Your learning cycle</h3>
+        <p className="mb-3 text-[0.8125rem] text-[var(--text-2)]">
+          {submission ? `Progress for “${submission.title}”.` : 'Upload a draft to start your first verification cycle.'}
+        </p>
+        <WorkflowSteps steps={stages} />
+      </section>
 
       {/* Permissions are reference material, not work: available when asked
           for, never occupying the screen someone opens to get something done. */}

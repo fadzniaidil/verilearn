@@ -14,7 +14,11 @@ def list_markdown_papers() -> MarkdownPaperList:
     if not root.exists():
         return MarkdownPaperList(items=[])
     scanned = [scan_markdown_paper(root, path) for path in root.rglob("*.md") if path.is_file()]
-    items = [summary for summary, _ in deduplicate(scanned)]
+    pdf_root = paper_pdf_root()
+    items = []
+    for summary, absorbed in deduplicate(scanned):
+        summary.pdf_available = _pdf_path(pdf_root, [summary, *absorbed]) is not None
+        items.append(summary)
     items.sort(key=lambda item: (-(item.year or 0), item.title.casefold(), item.relative_path))
     return MarkdownPaperList(items=items)
 
@@ -88,6 +92,49 @@ def _title_key(summary: MarkdownPaperSummary) -> tuple[str, str] | None:
     if len(words) < MIN_DISTINCTIVE_TITLE_WORDS:
         return None
     return ("title-year", f"{' '.join(words)}|{summary.year or ''}")
+
+
+def paper_pdf_root() -> Path | None:
+    configured = settings.second_brain_paper_pdf_dir.strip()
+    if configured:
+        root = Path(configured)
+    elif settings.second_brain_vault_dir.strip():
+        root = Path(settings.second_brain_vault_dir) / "paper_process" / "paper_pdf"
+    else:
+        return None
+    root = root.expanduser().resolve()
+    return root if root.is_dir() else None
+
+
+def _pdf_path(pdf_root: Path | None, variants: list[MarkdownPaperSummary]) -> Path | None:
+    """The original PDF for a paper, found by its Markdown path.
+
+    The vault converts `paper_pdf/<path>.pdf` to `paper_md/<path>.md`, so the
+    relative path is the link. A deduplicated paper tries every variant it
+    absorbed, and each spelling with spaces and underscores swapped, because
+    re-ingests renamed one but not the other. No match is reported, not guessed.
+    """
+    if pdf_root is None:
+        return None
+    for variant in variants:
+        stem = variant.relative_path.removesuffix(".md")
+        for candidate in dict.fromkeys((stem, stem.replace(" ", "_"), stem.replace("_", " "))):
+            path = (pdf_root / f"{candidate}.pdf").resolve()
+            if path.is_relative_to(pdf_root) and path.is_file() and not path.is_symlink():
+                return path
+    return None
+
+
+def get_paper_pdf(paper_id: str) -> tuple[MarkdownPaperSummary, Path]:
+    root = settings.second_brain_paper_md_dir.resolve()
+    scanned = [scan_markdown_paper(root, path) for path in root.rglob("*.md") if path.is_file()]
+    for summary, absorbed in deduplicate(scanned):
+        if summary.id == paper_id:
+            path = _pdf_path(paper_pdf_root(), [summary, *absorbed])
+            if path is None:
+                raise KeyError(paper_id)
+            return summary, path
+    raise KeyError(paper_id)
 
 
 def get_markdown_paper(paper_id: str) -> tuple[MarkdownPaperSummary, str]:

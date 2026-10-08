@@ -26,7 +26,7 @@ export function StatTile({
         {value}
       </p>
       {hint && (
-        <p className="mt-1 font-[family-name:var(--font-mono)] text-[0.6875rem] uppercase tracking-[0.1em] text-[var(--text-3)]">
+        <p className="mt-1 text-[0.75rem] leading-relaxed text-[var(--text-3)]">
           {hint}
         </p>
       )}

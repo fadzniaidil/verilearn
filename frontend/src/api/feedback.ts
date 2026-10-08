@@ -1,3 +1,4 @@
+import { readApiError } from './errors'
 export type FeedbackIssue = {
   reference_id: string | null
   citation_or_reference: string
@@ -20,8 +21,7 @@ export type StudentFeedbackDetail = {
 
 async function parseResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
-    const message = await response.text()
-    throw new Error(message || `Request failed with status ${response.status}`)
+    throw new Error(await readApiError(response, `Request failed with status ${response.status}`))
   }
 
   return response.json() as Promise<T>

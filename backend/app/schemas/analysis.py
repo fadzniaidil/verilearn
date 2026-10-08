@@ -25,7 +25,12 @@ class ReferenceDetail(BaseModel):
     bibliography_index: int
     extraction_confidence: float
     uncertainty_flags: list[str]
+    # Two independent opinions, kept apart on purpose. `latest_verification` is
+    # always the Crossref record; `plausibility_assessment` is the AI's separate
+    # judgement on whether the work looks real. Collapsing them into one field
+    # would let the newer row hide the other's evidence.
     latest_verification: "ReferenceVerificationDetail | None" = None
+    plausibility_assessment: "ReferenceVerificationDetail | None" = None
 
 
 class ReferenceVerificationDetail(BaseModel):

@@ -57,9 +57,10 @@ does, layers are where the code lives.
 - `.agents/SOULS/`: role identities for focused work; `.agents/SKILLS/`: stack guides.
 - `.agents/MEMORY/logs/`: dated, insert-only change logs.
 
-The repository is past scaffolding. All seven layers have working code except
-claim-evidence analysis (2.2), which is deliberately deferred. Match existing
-patterns rather than introducing new ones.
+The repository is past scaffolding. All seven layers have working code. Claim
+evidence analysis (2.2) is deterministic extraction plus an optional structured
+LLM assessment, not semantic entailment — that depth is still deferred. Match
+existing patterns rather than introducing new ones.
 
 ## Commands
 
@@ -83,6 +84,22 @@ npm run lint
 
 Default local database: `postgresql://root@localhost:5432/verilearn` (override
 with `DATABASE_URL`). Health check: `GET /api/health`.
+
+The Second Brain is an **external Obsidian vault**, not database rows. It is read
+in place from `SECOND_BRAIN_VAULT_DIR` (the repo at `research_project/second-brain`),
+and VERILEARN only ever reads it — ingestion, synthesis, and auditing belong to
+that vault's own `vault_manager.py` CLI and the Claude Code CLI driving it. Do not
+add ingestion endpoints, tables, or a second copy of the catalogue here. The
+`research_library_*` tables were dropped in migration 030.
+
+AI verification runs only through local CLI providers, chosen in admin
+settings: the Claude Code CLI (`claude_cli`, the default) or the Codex CLI
+(`codex_cli`, migration 036). Each runs as a subprocess on its own signed-in
+session, so the application stores no API key — and AI steps only work when the
+backend runs on a host where the selected CLI is installed and signed in. This is why the project has no container runtime — a
+containerised backend cannot reach a signed-in CLI. Do not add HTTP AI providers
+or Docker back without the user explicitly asking. Gate AI steps on
+`RuntimeAIConfig.is_ready`.
 
 Docling-based PDF/DOCX Markdown conversion is optional
 (`uv sync --extra document-conversion`) and is not required for API startup. On
@@ -177,11 +194,12 @@ All routes are mounted under `/api`. Interactive docs: `/api/docs`.
 | --- | --- |
 | Health | `GET /api/health` |
 | Auth | `POST /api/auth/login` |
-| Admin | `POST /api/admin/student-supervisor-assignments` |
+| Admin | `GET|POST /api/admin/student-supervisor-assignments`, `PATCH /api/admin/student-supervisor-assignments/{id}` |
 | Submissions | `POST /api/submissions`, `GET /api/submissions/{id}`, `POST /api/submissions/{id}/versions`, `GET|POST /api/submissions/{id}/versions/{version_id}/markdown` |
-| Analysis | `POST /api/submissions/{id}/analyze`, `GET /api/submissions/{id}/analysis`, `POST /api/submissions/{id}/verify-references`, `POST /api/submissions/{id}/score` |
+| Analysis | `POST /api/submissions/{id}/verify` (stage 02 end to end), `POST /api/submissions/{id}/analyze`, `GET /api/submissions/{id}/analysis`, `POST /api/submissions/{id}/verify-references`, `POST /api/submissions/{id}/analyze-claims`, `GET /api/submissions/{id}/claims`, `POST /api/submissions/{id}/score` |
 | Crawler | `POST /api/v1/crawl/search`, `GET /api/v1/crawl/doi`, `POST /api/v1/crawl/download` |
-| Review | `GET /api/review-queue`, `GET /api/review-queue/{id}`, `POST /api/review-queue/{id}/decision` |
+| Second Brain | `GET /api/research-library/vault` (attachment status), `GET /api/research-library/markdown-papers`, `GET /api/research-library/markdown-papers/{id}/pdf` (original PDF) |
+| Review | `GET /api/review-queue`, `GET /api/review-queue/{id}`, `POST /api/review-queue/{id}/decision`, `GET|POST /api/review-queue/{id}/comments` |
 | Students | `GET /api/students/{id}/feedback`, `GET /api/students/{id}/submissions`, `GET /api/students/{id}/supervisors` |
 | Supervisors | `GET /api/supervisors/{id}/dashboard`, `GET /api/supervisors/{id}/submissions` |
 
