@@ -54,22 +54,29 @@ def plan_queries(
     """Return the plan and how it was made: 'ai', 'ai_disabled' or 'ai_failed'."""
     if not config.is_ready:
         return fallback_plan(topic), "ai_disabled"
-    try:
-        output = run_provider_prompt(
-            f"{SYSTEM_PROMPT}\n\n"
-            "Reply with a single JSON object matching this schema and nothing else — "
-            "no Markdown fence, no preamble, no commentary:\n"
-            f"{json.dumps(QueryPlan.model_json_schema())}",
-            {"prompt_version": PROMPT_VERSION, "topic": topic, "keywords": keywords},
-            provider=config.provider,
-            model=config.model,
-            connection=connection,
-            kind="paper_crawl_query_plan",
-            prompt_version=PROMPT_VERSION,
-        )
-        plan = QueryPlan.model_validate_json(output)
-    except Exception:  # noqa: BLE001 - any provider failure degrades to the topic itself
-        logger.warning("Query planning failed; searching the topic as given", exc_info=True)
+    plan = None
+    # One retry: the model occasionally drops a closing brace, and a second
+    # answer is far cheaper than searching with the unexpanded topic.
+    for _attempt in range(2):
+        try:
+            output = run_provider_prompt(
+                f"{SYSTEM_PROMPT}\n\n"
+                "Reply with a single JSON object matching this schema and nothing else — "
+                "no Markdown fence, no preamble, no commentary:\n"
+                f"{json.dumps(QueryPlan.model_json_schema())}",
+                {"prompt_version": PROMPT_VERSION, "topic": topic, "keywords": keywords},
+                provider=config.provider,
+                model=config.model,
+                connection=connection,
+                kind="paper_crawl_query_plan",
+                prompt_version=PROMPT_VERSION,
+                validate=QueryPlan.model_validate_json,
+            )
+            plan = QueryPlan.model_validate_json(output)
+            break
+        except Exception:  # noqa: BLE001 - any provider failure degrades to the topic itself
+            logger.warning("Query planning attempt failed", exc_info=True)
+    if plan is None:
         return fallback_plan(topic), "ai_failed"
     # Duplicates waste a rate-limited search round.
     seen: set[str] = set()

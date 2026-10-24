@@ -77,6 +77,7 @@ def screen_batch(
         connection=connection,
         kind="paper_crawl_relevance",
         prompt_version=PROMPT_VERSION,
+        validate=ScreenBatch.model_validate_json,
     )
     parsed = ScreenBatch.model_validate_json(output)
     expected = set(range(len(candidates)))

@@ -12,6 +12,7 @@ containerised backend cannot reach a signed-in CLI. See ARCHITECTURE.md.
 """
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -159,6 +160,7 @@ def run_provider_prompt(
     connection: Connection | None = None,
     kind: str = "assessment",
     prompt_version: str = "",
+    validate: Callable[[str], object] | None = None,
 ) -> str:
     """Send a prompt to whichever CLI is selected, reusing a stored answer if there is one.
 
@@ -177,6 +179,11 @@ def run_provider_prompt(
     would turn an unavailable provider into an assessment that never happened.
     A failure is deliberately never cached: "this could not be checked" must be
     retried, not remembered and served as an answer.
+
+    `validate`, when given, parses the answer and raises if it is unusable. A
+    malformed answer is then never cached (it would otherwise be served back
+    for the same input forever), and a cached one that fails it is treated as
+    a miss. The caller still sees the raised error and decides how to degrade.
     """
     from app.services.ai_cache import cache_key, get_cached_response, store_response
     from app.services.ai_cli import (
@@ -198,7 +205,12 @@ def run_provider_prompt(
         )
         cached = get_cached_response(connection, key)
         if cached is not None:
-            return cached
+            try:
+                if validate is not None:
+                    validate(cached)
+                return cached
+            except Exception:  # noqa: BLE001 - a bad cached answer is a miss, not a result
+                pass
 
     try:
         if provider == "codex_cli":
@@ -208,6 +220,8 @@ def run_provider_prompt(
     except (ClaudeCLIError, CodexCLIError) as exc:
         raise AIProviderError(str(exc)) from exc
 
+    if validate is not None:
+        validate(output)
     if connection is not None and key is not None:
         store_response(
             connection,
