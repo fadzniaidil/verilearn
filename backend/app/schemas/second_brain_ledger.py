@@ -70,3 +70,61 @@ class VaultRun(BaseModel):
 
 class VaultRunList(BaseModel):
     items: list[VaultRun]
+
+
+class PaperCrawlRequest(BaseModel):
+    """Start an AI-guided search for papers on a topic (topic-only seeding)."""
+
+    topic: str = Field(min_length=3, max_length=500)
+    keywords: list[str] = Field(default_factory=list, max_length=10)
+    year_from: int | None = Field(default=None, ge=1800, le=2100)
+    year_to: int | None = Field(default=None, ge=1800, le=2100)
+
+
+class PaperCrawlCandidate(BaseModel):
+    """One search result with the AI's ranking. A ranking, never a decision."""
+
+    id: str
+    doi: str | None = None
+    title: str
+    authors: list[str] = Field(default_factory=list, validation_alias="authors_json")
+    year: int | None = None
+    venue: str | None = None
+    abstract: str | None = None
+    source_db: str | None = None
+    landing_page_url: str | None = None
+    oa_pdf_url: str | None = None
+    license: str | None = None
+    oa_status: str | None = None
+    copy_kind: str | None = None
+    copy_label: str | None = None
+    ai_relevance: Literal["high", "medium", "low", "off_topic"] | None = None
+    ai_confidence: float | None = None
+    ai_reason: str | None = None
+    paper_type: str | None = None
+    decision: str
+
+
+class PaperCrawlJob(BaseModel):
+    id: str
+    topic: str
+    params_json: dict = Field(default_factory=dict)
+    status: Literal["queued", "searching", "screening", "ready", "failed"]
+    query_plan_json: dict | None = None
+    screening_status: str | None = None
+    ai_provider: str | None = None
+    ai_model: str | None = None
+    candidate_count: int = 0
+    error: str | None = None
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    created_by_name: str | None = None
+
+
+class PaperCrawlJobDetail(PaperCrawlJob):
+    candidates: list[PaperCrawlCandidate] = Field(default_factory=list)
+
+
+class PaperCrawlJobList(BaseModel):
+    items: list[PaperCrawlJob]
