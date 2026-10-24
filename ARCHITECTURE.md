@@ -439,6 +439,20 @@ malformed output is `unavailable`, never a pass. `POST /api/second-brain/staging
 re-runs it. A staged paper with `mismatch` counts as needing attention; nothing is imported or
 rejected on the AI's verdict.
 
+AI paper search, phase 1 (`docs/ai-crawler-plan.md`): `POST /api/second-brain/crawl-jobs`
+(`{topic, keywords?, year_from?, year_to?}`, supervisors and admins), `GET
+/api/second-brain/crawl-jobs`, `GET /api/second-brain/crawl-jobs/{id}` (job plus ranked
+candidates). `services/second_brain/paper_crawl/`: `planner.py` asks the CLI provider for
+3-6 keyword queries (topic and keywords only; falls back to the topic itself), `search.py`
+fans them out to OpenAlex, Semantic Scholar and arXiv, dedupes by DOI or title, filters
+years and looks up a legal open-access copy (`prefer_full_text_pdf`), `screener.py` ranks
+each candidate `high` | `medium` | `low` | `off_topic` with a reason from title, abstract,
+venue and year in batches of 20 (a failed batch stays unranked), and `jobs.py` runs the job
+as a background task with restart recovery (`recover_interrupted_crawl_jobs`). Migration
+045 adds `paper_crawl_jobs` (one in-flight job per user) and `paper_crawl_candidates`
+(`decision` defaults to `pending`). Phase 1 downloads nothing; approval, staging as
+`source_kind = ai_crawl`, and the manual `import-staged` follow in phase 2-3.
+
 `reference_crawl_recommendations` stores the candidate (or the explicit absence of one)
 alongside its source and similarity score. Supervisors see these suggestions in the review
 record before deciding whether to add a source to the project evidence library. The Second

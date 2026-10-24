@@ -198,7 +198,7 @@ class SemanticScholarCrawlerService:
         params = {
             "query": query,
             "limit": str(limit),
-            "fields": "title,authors,year,venue,externalIds,url,openAccessPdf",
+            "fields": "title,abstract,authors,year,venue,externalIds,url,openAccessPdf",
         }
         headers = {"User-Agent": settings.crawler_user_agent}
         if settings.semantic_scholar_api_key:
@@ -227,6 +227,7 @@ def _paper_from_semantic_scholar(paper: dict) -> dict:
         "authors": [author.get("name", "") for author in paper.get("authors") or [] if author.get("name")],
         "journal_conference": paper.get("venue") or None,
         "year": paper.get("year"),
+        "abstract": paper.get("abstract") or None,
         "pdf_url": pdf.get("url") or None,
         "quartile_index": None,
         "landing_page_url": paper.get("url"),
@@ -741,6 +742,7 @@ def _papers_from_arxiv_feed(xml_text: str, limit: int) -> list[dict]:
                 "authors": authors,
                 "journal_conference": "arXiv preprint",
                 "year": _year_from_date(published),
+                "abstract": " ".join((_xml_text(entry.find("atom:summary", namespace)) or "").split()) or None,
                 "pdf_url": pdf_url or (f"https://arxiv.org/pdf/{arxiv_id}.pdf" if arxiv_id else None),
                 "quartile_index": None,
                 "oa_status": "gold",
@@ -779,6 +781,7 @@ def _paper_from_openalex_work(work: dict) -> dict:
         "authors": authors,
         "journal_conference": source.get("display_name"),
         "year": work.get("publication_year"),
+        "abstract": _openalex_abstract(work.get("abstract_inverted_index")),
         "pdf_url": best_location.get("pdf_url") or open_access.get("oa_url"),
         "quartile_index": None,
         "oa_status": open_access.get("oa_status"),
@@ -792,6 +795,14 @@ def _paper_from_openalex_work(work: dict) -> dict:
             "type": work.get("type"),
         },
     }
+
+
+def _openalex_abstract(inverted: object) -> str | None:
+    """OpenAlex ships abstracts as {word: [positions]}; rebuild the text."""
+    if not isinstance(inverted, dict) or not inverted:
+        return None
+    positions = [(index, word) for word, indexes in inverted.items() for index in indexes if isinstance(index, int)]
+    return " ".join(word for _, word in sorted(positions)) or None
 
 
 def _doi_result_from_openalex_work(work: dict) -> dict:

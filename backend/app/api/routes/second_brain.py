@@ -5,9 +5,21 @@ from app.api.dependencies import get_current_user
 from app.db.connection import get_connection
 from app.schemas.auth import AuthUser
 from app.schemas.review import SecondBrainStagingDetail
-from app.schemas.second_brain_ledger import SecondBrainLedger, VaultRun, VaultRunList, VaultRunRequest
+from app.schemas.second_brain_ledger import (
+    PaperCrawlJob,
+    PaperCrawlJobDetail,
+    PaperCrawlJobList,
+    PaperCrawlRequest,
+    SecondBrainLedger,
+    VaultRun,
+    VaultRunList,
+    VaultRunRequest,
+)
 from app.services.second_brain.ai_check import check_in_background, check_staged_paper
 from app.services.second_brain.ledger import build_ledger
+from app.services.second_brain.paper_crawl.jobs import CrawlJobBusy, create_job, execute_job as execute_crawl_job
+from app.services.second_brain.paper_crawl.jobs import get_job as get_crawl_job
+from app.services.second_brain.paper_crawl.jobs import list_jobs as list_crawl_jobs
 from app.services.second_brain.staging import MAX_PDF_BYTES, StagingError, stage_uploaded_pdf
 from app.services.second_brain.vault_cli import (
     VaultRunBusy,
@@ -135,3 +147,54 @@ async def get_vault_run(
     if run is None:
         raise HTTPException(status_code=404, detail="Vault run not found")
     return VaultRun(**run)
+
+
+@router.post("/crawl-jobs", response_model=PaperCrawlJob, status_code=202)
+async def post_crawl_job(
+    payload: PaperCrawlRequest,
+    background_tasks: BackgroundTasks,
+    current_user: AuthUser = Depends(get_current_user),
+    connection: Connection = Depends(get_connection),
+) -> PaperCrawlJob:
+    """Start an AI-guided paper search. Builds a shortlist; downloads nothing."""
+    _require_manager(current_user)
+    if payload.year_from and payload.year_to and payload.year_from > payload.year_to:
+        raise HTTPException(status_code=422, detail="year_from must not be after year_to.")
+    keywords = [" ".join(keyword.split())[:80] for keyword in payload.keywords if keyword.strip()]
+    try:
+        job = create_job(
+            connection,
+            topic=payload.topic,
+            keywords=keywords,
+            year_from=payload.year_from,
+            year_to=payload.year_to,
+            user_id=current_user.id,
+        )
+    except CrawlJobBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    # Committed before scheduling: the task opens its own connection.
+    connection.commit()
+    background_tasks.add_task(execute_crawl_job, job["id"])
+    return PaperCrawlJob(**job)
+
+
+@router.get("/crawl-jobs", response_model=PaperCrawlJobList)
+async def get_crawl_jobs(
+    current_user: AuthUser = Depends(get_current_user),
+    connection: Connection = Depends(get_connection),
+) -> PaperCrawlJobList:
+    _require_manager(current_user)
+    return PaperCrawlJobList(items=[PaperCrawlJob(**row) for row in list_crawl_jobs(connection)])
+
+
+@router.get("/crawl-jobs/{job_id}", response_model=PaperCrawlJobDetail)
+async def get_crawl_job_detail(
+    job_id: str,
+    current_user: AuthUser = Depends(get_current_user),
+    connection: Connection = Depends(get_connection),
+) -> PaperCrawlJobDetail:
+    _require_manager(current_user)
+    job = get_crawl_job(connection, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Paper search not found")
+    return PaperCrawlJobDetail(**job)
