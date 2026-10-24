@@ -134,7 +134,11 @@ ANONYMOUS_PROBES = [
     ("POST", "/api/submissions/{submission_id}/verify-references"),
     ("POST", "/api/submissions/{submission_id}/analyze-claims"),
     ("POST", "/api/submissions/{submission_id}/score"),
+    ("POST", "/api/submissions/{submission_id}/references/any-ref/second-brain"),
     ("GET", "/api/review-queue"),
+    ("GET", "/api/second-brain/papers"),
+    ("GET", "/api/second-brain/runs"),
+    ("POST", "/api/second-brain/runs"),
     ("GET", "/api/students/{student_id}/feedback"),
     ("GET", "/api/students/{student_id}/submissions"),
     ("GET", "/api/students/{student_id}/supervisors"),
@@ -204,6 +208,29 @@ def test_unassigned_supervisor_cannot_read_a_submission(client, owned_submission
 
     assert client.get(f"/api/submissions/{submission['id']}").status_code == 404
     assert client.get(f"/api/supervisors/{submission['supervisor_id']}/dashboard").status_code == 404
+
+
+def test_only_a_supervisor_with_access_can_stage_for_second_brain(client, owned_submission) -> None:
+    """Staging downloads files on the institution's behalf, so it is a supervisor action."""
+    submission = owned_submission["submission"]
+    path = f"/api/submissions/{submission['id']}/references/any-ref/second-brain"
+
+    _login(client, owned_submission["owner_username"])
+    assert client.post(path).status_code == 403
+
+    other_username, _ = _create_user("supervisor", "stager@example.com")
+    _login(client, other_username)
+    assert client.post(path).status_code == 404
+
+
+def test_second_brain_management_is_staff_only(client, owned_submission) -> None:
+    _login(client, owned_submission["owner_username"])
+    assert client.get("/api/second-brain/papers").status_code == 403
+    assert client.post(
+        "/api/second-brain/uploads",
+        data={"title": "x"},
+        files={"file": ("x.pdf", b"%PDF-1.4", "application/pdf")},
+    ).status_code == 403
 
 
 def test_supervisor_cannot_upload_a_version_for_the_student(client, owned_submission) -> None:

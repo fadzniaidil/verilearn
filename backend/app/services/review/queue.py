@@ -9,6 +9,7 @@ from app.schemas.analysis import (
     ReferenceDetail,
     ReferenceVerificationDetail,
 )
+from app.services.second_brain.staging import sync_import_results
 from app.schemas.review import (
     ExpertDecisionCreate,
     ExpertDecisionDetail,
@@ -157,6 +158,9 @@ def get_review_queue_detail(
 def _get_crawl_recommendations(
     connection: Connection, parsed_document_id: str
 ) -> list[ReferenceCrawlRecommendationDetail]:
+    # Pick up any vault import results first, so "staged" never outlives an
+    # import the vault has already finished.
+    sync_import_results(connection)
     # Scoped to the reviewed parse: a submission re-analysed several times
     # holds one recommendation per stored copy of each reference.
     rows = connection.execute(
@@ -173,11 +177,24 @@ def _get_crawl_recommendations(
                (rcr.evidence_json->>'best_match_confidence')::double precision
                  AS best_match_confidence,
                rcr.evidence_json->>'best_candidate_url' AS best_candidate_url,
+               (rcr.evidence_json->>'best_candidate_year')::integer AS best_candidate_year,
+               rcr.evidence_json->'best_candidate_identity' AS best_candidate_identity,
                rcr.evidence_json->>'candidate_full_text_url' AS candidate_full_text_url,
                rcr.evidence_json->>'candidate_copy_kind' AS candidate_copy_kind,
-               rcr.evidence_json->>'candidate_copy_label' AS candidate_copy_label
+               rcr.evidence_json->>'candidate_copy_label' AS candidate_copy_label,
+               rcr.evidence_json->'venue_check' AS venue_check,
+               rcr.evidence_json->>'candidate_license' AS candidate_license,
+               rcr.evidence_json->'doi_resolution' AS doi_resolution,
+               rcr.evidence_json->>'candidate_oa_status' AS candidate_oa_status,
+               CASE WHEN sbs.id IS NULL THEN NULL ELSE jsonb_build_object(
+                 'id', sbs.id, 'doi', sbs.doi, 'title', sbs.title, 'status', sbs.status,
+                 'license', sbs.license, 'created_at', sbs.created_at,
+                 'import_result_json', sbs.import_result_json
+               ) END AS second_brain_staging
         FROM reference_crawl_recommendations rcr
         JOIN document_references dr ON dr.id = rcr.reference_id
+        -- Staged once per DOI, so a paper another student cited shows as staged here too.
+        LEFT JOIN second_brain_staging sbs ON lower(sbs.doi) = lower(rcr.candidate_doi)
         WHERE dr.parsed_document_id = %s
         ORDER BY dr.bibliography_index ASC
         """,

@@ -87,10 +87,15 @@ with `DATABASE_URL`). Health check: `GET /api/health`.
 
 The Second Brain is an **external Obsidian vault**, not database rows. It is read
 in place from `SECOND_BRAIN_VAULT_DIR` (the repo at `research_project/second-brain`),
-and VERILEARN only ever reads it — ingestion, synthesis, and auditing belong to
-that vault's own `vault_manager.py` CLI and the Claude Code CLI driving it. Do not
-add ingestion endpoints, tables, or a second copy of the catalogue here. The
-`research_library_*` tables were dropped in migration 030.
+and VERILEARN never writes vault files itself — conversion, ingestion, synthesis,
+and auditing belong to that vault's own `vault_manager.py` CLI. VERILEARN may
+(1) stage approved PDFs plus a manifest in `SECOND_BRAIN_STAGING_DIR` and (2) run
+the vault's own CLI as a subprocess from an allow-list
+(`services/second_brain/vault_cli.py`: import-staged, audit, validate, sync),
+recording each run in `vault_tool_runs`. It keeps a provenance ledger
+(`second_brain_staging`) of what entered and who approved it, but no copy of the
+vault's catalogue or content. Do not add code that writes into the vault
+directly. The `research_library_*` tables were dropped in migration 030.
 
 AI verification runs only through local CLI providers, chosen in admin
 settings: the Claude Code CLI (`claude_cli`, the default) or the Codex CLI
@@ -102,8 +107,11 @@ or Docker back without the user explicitly asking. Gate AI steps on
 `RuntimeAIConfig.is_ready`.
 
 Docling-based PDF/DOCX Markdown conversion is optional
-(`uv sync --extra document-conversion`) and is not required for API startup. On
-Intel macOS, skip it unless compatible Docling/Torch wheels are available.
+(`uv sync --extra document-conversion`) and is not required for API startup. It
+also provides pypdfium2, which the Second Brain AI metadata check needs to read a
+staged PDF; without it that check reports `unavailable`. On Intel macOS the extra
+pins torch 2.2.2 and numpy<2 (the last torch with Intel-macOS wheels), the same
+pair the vault's own venv runs.
 
 ## Technology Constraints
 
@@ -196,9 +204,9 @@ All routes are mounted under `/api`. Interactive docs: `/api/docs`.
 | Auth | `POST /api/auth/login` |
 | Admin | `GET|POST /api/admin/student-supervisor-assignments`, `PATCH /api/admin/student-supervisor-assignments/{id}` |
 | Submissions | `POST /api/submissions`, `GET /api/submissions/{id}`, `POST /api/submissions/{id}/versions`, `GET|POST /api/submissions/{id}/versions/{version_id}/markdown` |
-| Analysis | `POST /api/submissions/{id}/verify` (stage 02 end to end), `POST /api/submissions/{id}/analyze`, `GET /api/submissions/{id}/analysis`, `POST /api/submissions/{id}/verify-references`, `POST /api/submissions/{id}/analyze-claims`, `GET /api/submissions/{id}/claims`, `POST /api/submissions/{id}/score` |
+| Analysis | `POST /api/submissions/{id}/verify` (stage 02 end to end), `POST /api/submissions/{id}/analyze`, `GET /api/submissions/{id}/analysis`, `POST /api/submissions/{id}/verify-references`, `POST /api/submissions/{id}/analyze-claims`, `GET /api/submissions/{id}/claims`, `POST /api/submissions/{id}/score`, `POST /api/submissions/{id}/references/{reference_id}/second-brain` (stage an approved open-access PDF for the vault) |
 | Crawler | `POST /api/v1/crawl/search`, `GET /api/v1/crawl/doi`, `POST /api/v1/crawl/download` |
-| Second Brain | `GET /api/research-library/vault` (attachment status), `GET /api/research-library/markdown-papers`, `GET /api/research-library/markdown-papers/{id}/pdf` (original PDF) |
+| Second Brain | `GET /api/second-brain/papers` (provenance ledger), `POST /api/second-brain/uploads` (stage a PDF), `GET|POST /api/second-brain/runs`, `GET /api/second-brain/runs/{id}` (vault CLI runs), `POST /api/second-brain/staging/{id}/ai-check`, `GET /api/research-library/vault` (attachment status), `GET /api/research-library/markdown-papers`, `GET /api/research-library/markdown-papers/{id}/pdf` (original PDF) |
 | Review | `GET /api/review-queue`, `GET /api/review-queue/{id}`, `POST /api/review-queue/{id}/decision`, `GET|POST /api/review-queue/{id}/comments` |
 | Students | `GET /api/students/{id}/feedback`, `GET /api/students/{id}/submissions`, `GET /api/students/{id}/supervisors` |
 | Supervisors | `GET /api/supervisors/{id}/dashboard`, `GET /api/supervisors/{id}/submissions` |

@@ -14,6 +14,7 @@ export type PageKey =
   | 'coordinator'
   | 'menu-management'
   | 'research-papers'
+  | 'second-brain'
 
 export type FormState = {
   title: string

@@ -345,17 +345,100 @@ Metadata crawling, multi-source search, similarity matching, existence validatio
 | IEEE Xplore | Optional | `IEEE_XPLORE_API_KEY` |
 | Springer Nature | Optional, Meta API | `SPRINGER_API_KEY` |
 | Google Scholar | Optional, via SerpAPI | `SERPAPI_API_KEY` |
+| CORE | Supporting (repository copies of a DOI, used to find a lawful PDF) | optional `CORE_API_KEY` |
+| Semantic Scholar | Supporting (metadata search, submission crawl) | optional `SEMANTIC_SCHOLAR_API_KEY`; keyless calls share a throttled pool and often get HTTP 429 |
 | ACM Digital Library | **Planned** — no open public API | — |
 
 Crawler routes: `POST /api/v1/crawl/search`, `GET /api/v1/crawl/doi`,
 `POST /api/v1/crawl/download`. Table: `reference_crawler_papers`.
 
 When a submission reference is not confirmed by Crossref, the verification run also
-searches Crossref, OpenAlex and arXiv — plus IEEE Xplore, Springer Nature, Scopus and
+searches Crossref, OpenAlex (all records, not only open access — a paywalled article
+still exists), arXiv and Semantic Scholar — plus IEEE Xplore, Springer Nature, Scopus and
 Google Scholar when their keys are configured — for a sufficiently similar candidate
 (title similarity ≥ 0.72), reading only the latest parse of the current version.
 arXiv is fetched with `urllib` and throttled to one request per 3 s: its front end
 answers httpx with HTTP 406.
+
+Each unresolved journal reference also gets an **issue check**
+(`services/references/venue_check.py`). It parses journal, volume, issue, and page range
+from the APA-style raw text, resolves the journal's ISSN on Crossref (exact normalized
+title only), fetches that volume's indexed works, and classifies the cited issue:
+`found_in_issue`, `pages_occupied` (another article covers the cited pages),
+`not_in_issue`, `issue_not_indexed` (only front matter indexed, so inconclusive),
+`journal_not_found`, or `lookup_failed`. The result is stored in
+`evidence_json.venue_check` and shown on the review screen as evidence, never as a verdict.
+Only the journal name, volume and year leave the app.
+
+When the reference carries its own DOI, the crawler first resolves it through doi.org
+content negotiation (`DoiRegistryService`), which answers for every registration agency —
+so DataCite DOIs such as arXiv's `10.48550/...`, invisible to Crossref verification, still
+resolve. The registered record becomes the candidate only if its title, year and first author
+agree with the citation. Otherwise `evidence_json.doi_resolution` records `not_registered`
+(the DOI exists at no agency) or a resolved record that disagrees, both shown to the
+supervisor as evidence.
+
+A title match is accepted as the cited work only when its year (±1) and first author do not
+contradict the citation (`identity_check` in `submission_crawler.py`); a missing field on
+either side is "cannot tell" and does not disqualify. This is what stops a 2025 repost of a
+2017 paper, or a reply titled "Is Attention All You Need?", from being taken as the source.
+For an accepted candidate the crawler resolves a lawful full-text PDF through
+`prefer_full_text_pdf`: publisher OA, Unpaywall, then (for a work Unpaywall confirms is OA)
+the publisher landing page's `citation_pdf_url`, then CORE when keyed. Paywalled works get
+no PDF.
+
+**Second Brain staging.** `POST /api/submissions/{id}/references/{reference_id}/second-brain`
+(supervisor or admin with view access) downloads that PDF, refuses anything that is not
+`%PDF` or exceeds 60 MB, and writes `<uuid>.pdf` plus a `<uuid>.json` manifest (DOI, title,
+cited-as text, source URL, licence, sha256, approver, timestamp) to
+`SECOND_BRAIN_STAGING_DIR` (default `storage/second-brain-staging`). One
+`second_brain_staging` row per DOI (migration 039) and an `audit_events` row record the
+approval. VERILEARN still never writes into the vault: importing staged files is the vault's
+own `vault_manager.py` step, which also owns the later `imported` / `rejected` states
+(`services/second_brain/staging.py`; the review screen shows an "Add to Second Brain"
+button on matched candidates with an open-access copy).
+
+The vault side is `vault_manager.py import-staged <staging dir>` in the second-brain repo. It
+writes `<id>.result.json` beside each manifest (`imported`, `rejected`, or retryable
+`failed`); it never connects to this database. `sync_import_results` copies those files onto
+`second_brain_staging` (migration 040: `import_result_json`, `import_checked_at`) each time a
+review detail is read, writing an audit event when a paper becomes `imported` or `rejected`.
+A `failed` result is shown but leaves the row `staged`, since the vault retries it.
+
+**Second Brain management page** (`/second-brain`, admin and supervisor; plan in
+`docs/second-brain-management-plan.md`, phase 1 built). `GET /api/second-brain/papers`
+returns the provenance ledger (`services/second_brain/ledger.py`): every
+`second_brain_staging` row merged with the vault's own paper notes, matched by DOI or by the
+`paper_note` the import reported. A vault note with no staging row is `pre_existing` with
+review `not_recorded`. `POST /api/second-brain/uploads` stages a hand-picked PDF
+(`stage_uploaded_pdf`: `%PDF`, 60 MB cap, dedupe by DOI and sha256) with
+`source_kind = manual_upload`, `review_kind = human_upload`. Migration 041 makes DOI,
+submission, reference and source URL optional and adds `source_kind`, `review_kind`,
+`original_filename`, `year`; migration 042 adds the sidebar item.
+
+Phase 2: `POST /api/second-brain/runs` (`{command}`), `GET /api/second-brain/runs`,
+`GET /api/second-brain/runs/{id}`. `services/second_brain/vault_cli.py` runs the vault's
+`vault_manager.py` with the vault's own interpreter (`SECOND_BRAIN_PYTHON`, default
+`<vault>/.venv/bin/python`), a fixed argv per command, a minimal environment (PATH, HOME;
+none of this server's secrets) and a timeout (`VAULT_IMPORT_TIMEOUT_SECONDS` 3600,
+`VAULT_TOOL_TIMEOUT_SECONDS` 600). Supervisors may run `import-staged`; `audit`, `validate`
+and `sync` are admin-only. Each run is a `vault_tool_runs` row (migration 043; a partial
+unique index allows one queued/running run at a time) plus an audit event, executed as a
+background task on its own connection; an import then syncs `result.json` files into the
+ledger. Runs left in flight by a restart are failed at startup
+(`recover_interrupted_vault_runs`).
+
+Phase 3: every newly staged paper (crawl approval or upload) gets an advisory AI metadata
+check as a background task (`services/second_brain/ai_check.py`, migration 044:
+`ai_check_status` `pending` | `consistent` | `uncertain` | `mismatch` | `unavailable`,
+`ai_check_json`, `ai_checked_at`). It reads the first three pages' text with pypdfium2
+(installed with Docling) and asks the configured CLI provider, through
+`run_provider_prompt` (cached), whether the claimed title / DOI / year appear. Only the
+claimed metadata and the PDF's first pages are sent. No ready provider, no text layer, or
+malformed output is `unavailable`, never a pass. `POST /api/second-brain/staging/{id}/ai-check`
+re-runs it. A staged paper with `mismatch` counts as needing attention; nothing is imported or
+rejected on the AI's verdict.
+
 `reference_crawl_recommendations` stores the candidate (or the explicit absence of one)
 alongside its source and similarity score. Supervisors see these suggestions in the review
 record before deciding whether to add a source to the project evidence library. The Second
@@ -617,7 +700,7 @@ explicit SQL in `backend/app/db/migrations/`, applied by `backend/app/db/migrate
 tracked in `schema_migrations`. Migrations are immutable once applied — add a new file,
 never edit an applied one.
 
-Live tables (28 plus `schema_migrations`):
+Live tables (29 plus `schema_migrations`):
 
 | Diagram store | Tables |
 | --- | --- |
@@ -631,6 +714,7 @@ Live tables (28 plus `schema_migrations`):
 | Feedback | `student_feedback` |
 | Application navigation | `navigation_items` |
 | Learning policy audit | `learning_policy_applications` |
+| Second Brain hand-off | `second_brain_staging` |
 
 **Naming divergence to know about:** the plan docs say `references` and
 `reference_lookup_cache`; the database actually has `document_references` and

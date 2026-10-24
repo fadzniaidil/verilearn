@@ -5,7 +5,7 @@ import time
 from html.parser import HTMLParser
 import urllib.error
 import urllib.request
-from urllib.parse import quote, urlencode, urlparse
+from urllib.parse import quote, urlencode, urljoin, urlparse
 from xml.etree import ElementTree
 
 import httpx
@@ -161,14 +161,21 @@ class OpenAlexCrawlerService:
             return {"status": "error", "source_db": "OpenAlex", "message": f"OpenAlex service error: {exc}"}
 
     @classmethod
-    async def search(cls, query: str, limit: int = 5) -> list[dict]:
+    async def search(cls, query: str, limit: int = 5, open_access_only: bool = True) -> list[dict]:
+        """Search OpenAlex works.
+
+        `open_access_only` suits the download crawler, which needs a fetchable
+        copy. Checking whether a cited work exists must pass False: a paywalled
+        article is still a real one.
+        """
         url = f"{settings.openalex_base_url.rstrip('/')}/works"
         params = {
             **_openalex_params(),
             "search": query,
             "per-page": str(limit),
-            "filter": "is_oa:true",
         }
+        if open_access_only:
+            params["filter"] = "is_oa:true"
         try:
             async with httpx.AsyncClient(timeout=settings.crawler_request_timeout_seconds) as client:
                 response = await client.get(url, params=params, headers={"User-Agent": settings.crawler_user_agent})
@@ -180,6 +187,145 @@ class OpenAlexCrawlerService:
         except Exception as exc:
             logger.error("OpenAlex crawler search failed for %r: %s", query, exc)
             return []
+
+
+class SemanticScholarCrawlerService:
+    """Keyless metadata search with broad coverage of paywalled and grey literature."""
+
+    @classmethod
+    async def search(cls, query: str, limit: int = 5) -> list[dict]:
+        url = f"{settings.semantic_scholar_base_url.rstrip('/')}/paper/search"
+        params = {
+            "query": query,
+            "limit": str(limit),
+            "fields": "title,authors,year,venue,externalIds,url,openAccessPdf",
+        }
+        headers = {"User-Agent": settings.crawler_user_agent}
+        if settings.semantic_scholar_api_key:
+            headers["x-api-key"] = settings.semantic_scholar_api_key
+        try:
+            async with httpx.AsyncClient(timeout=settings.crawler_request_timeout_seconds) as client:
+                response = await client.get(url, params=params, headers=headers)
+            if response.status_code != 200:
+                # 429 is routine on the shared keyless pool; the other sources still count.
+                logger.warning("Semantic Scholar search returned HTTP %s", response.status_code)
+                return []
+            results = response.json().get("data") or []
+            return [_paper_from_semantic_scholar(paper) for paper in results[:limit] if isinstance(paper, dict)]
+        except Exception as exc:
+            logger.error("Semantic Scholar search failed for %r: %s", query, exc)
+            return []
+
+
+def _paper_from_semantic_scholar(paper: dict) -> dict:
+    external = paper.get("externalIds") or {}
+    pdf = paper.get("openAccessPdf") or {}
+    return {
+        "source_db": "Semantic Scholar",
+        "doi": external.get("DOI") or "",
+        "title": paper.get("title") or "",
+        "authors": [author.get("name", "") for author in paper.get("authors") or [] if author.get("name")],
+        "journal_conference": paper.get("venue") or None,
+        "year": paper.get("year"),
+        "pdf_url": pdf.get("url") or None,
+        "quartile_index": None,
+        "landing_page_url": paper.get("url"),
+        "evidence_json": {"source": "semantic_scholar", "paper_id": paper.get("paperId")},
+    }
+
+
+class DoiRegistryService:
+    """Resolve a DOI through doi.org, whichever agency registered it.
+
+    Crossref verification only sees Crossref DOIs. arXiv, Zenodo and many
+    datasets are DataCite DOIs, so a genuine citation like
+    10.48550/arXiv.1706.03762 looks "unverified" to it. doi.org content
+    negotiation answers for every registration agency in one format (CSL JSON),
+    and a 404 there means the DOI is registered nowhere.
+    """
+
+    @classmethod
+    async def resolve(cls, doi: str) -> dict:
+        cleaned = normalize_doi(doi)
+        try:
+            async with httpx.AsyncClient(
+                timeout=settings.crawler_request_timeout_seconds, follow_redirects=True
+            ) as client:
+                response = await client.get(
+                    f"https://doi.org/{quote(cleaned, safe='/')}",
+                    headers={
+                        "Accept": "application/vnd.citationstyles.csl+json",
+                        "User-Agent": settings.crawler_user_agent,
+                    },
+                )
+            if response.status_code == 404:
+                return {"status": "not_registered", "doi": cleaned}
+            if response.status_code != 200:
+                return {"status": "lookup_failed", "doi": cleaned, "message": f"HTTP {response.status_code}"}
+            return {"status": "resolved", "doi": cleaned, "paper": _paper_from_csl(response.json(), cleaned)}
+        except Exception as exc:
+            logger.warning("doi.org resolution failed for %s: %s", cleaned, exc)
+            return {"status": "lookup_failed", "doi": cleaned, "message": type(exc).__name__}
+
+
+def _paper_from_csl(csl: dict, doi: str) -> dict:
+    issued = ((csl.get("issued") or {}).get("date-parts") or [[None]])[0]
+    title = csl.get("title")
+    container = csl.get("container-title")
+    return {
+        "source_db": "DOI registry",
+        "doi": doi,
+        "title": (title[0] if isinstance(title, list) else title) or "",
+        "authors": [
+            f"{author.get('given', '')} {author.get('family', '')}".strip()
+            for author in csl.get("author") or []
+            if isinstance(author, dict) and author.get("family")
+        ],
+        "journal_conference": (container[0] if isinstance(container, list) and container else container) or None,
+        "year": issued[0] if issued and isinstance(issued[0], int) else None,
+        # The registered landing URL; prefer_full_text_pdf turns arXiv abs pages
+        # into their PDF and leaves publisher pages to Unpaywall.
+        "pdf_url": csl.get("URL"),
+        "landing_page_url": csl.get("URL"),
+        "evidence_json": {"source": "doi_registry", "registry_type": csl.get("type"), "publisher": csl.get("publisher")},
+    }
+
+
+class CoreService:
+    """Repository copies (often author manuscripts) of a DOI, via CORE.
+
+    Only used once `CORE_API_KEY` is set; without it CORE answers 401, and an
+    unconfigured source should cost nothing.
+    """
+
+    @classmethod
+    async def find_pdf_by_doi(cls, doi: str) -> dict | None:
+        if not settings.core_api_key:
+            return None
+        cleaned = normalize_doi(doi)
+        try:
+            async with httpx.AsyncClient(timeout=settings.crawler_request_timeout_seconds) as client:
+                response = await client.get(
+                    f"{settings.core_base_url.rstrip('/')}/search/works",
+                    params={"q": f'doi:"{cleaned}"', "limit": "3"},
+                    headers={
+                        "Authorization": f"Bearer {settings.core_api_key}",
+                        "User-Agent": settings.crawler_user_agent,
+                    },
+                )
+            if response.status_code != 200:
+                logger.warning("CORE search returned HTTP %s", response.status_code)
+                return None
+            for work in response.json().get("results") or []:
+                if normalize_doi(work.get("doi") or "") == cleaned and work.get("downloadUrl"):
+                    return {
+                        "pdf_url": work["downloadUrl"],
+                        "landing_page_url": (work.get("links") or [{}])[0].get("url"),
+                        "core_id": work.get("id"),
+                    }
+        except Exception as exc:
+            logger.error("CORE lookup failed for %s: %s", cleaned, exc)
+        return None
 
 
 class UnpaywallService:
@@ -235,6 +381,27 @@ async def prefer_full_text_pdf(paper: dict) -> dict:
                 enriched["pdf_url"] = unpaywall["pdf_url"]
                 return enriched
 
+            # Unpaywall can confirm a work is open access without knowing its PDF
+            # URL. The publisher's landing page usually states it; reading it is
+            # only done for a confirmed-OA work, so it never reaches for a paywall.
+            if unpaywall.get("evidence_json", {}).get("is_oa"):
+                landing = unpaywall.get("landing_page_url") or f"https://doi.org/{normalize_doi(doi)}"
+                discovered = await citation_pdf_url(landing)
+                if discovered:
+                    enriched["pdf_url"] = discovered
+                    enriched["evidence_json"]["full_text_resolution"]["pdf_from"] = "publisher_citation_pdf_url"
+                    return enriched
+
+        core = await CoreService.find_pdf_by_doi(doi)
+        if core:
+            enriched["pdf_url"] = core["pdf_url"]
+            enriched["landing_page_url"] = enriched.get("landing_page_url") or core.get("landing_page_url")
+            enriched["evidence_json"] = {
+                **(enriched.get("evidence_json") or {}),
+                "full_text_resolution": {"source": "core", "core_id": core.get("core_id")},
+            }
+            return enriched
+
     if current_url.startswith("https://doi.org/"):
         enriched["landing_page_url"] = enriched.get("landing_page_url") or current_url
         enriched["pdf_url"] = None
@@ -243,6 +410,26 @@ async def prefer_full_text_pdf(paper: dict) -> dict:
             "full_text_resolution": {"status": "no_open_access_pdf_found"},
         }
     return enriched
+
+
+async def citation_pdf_url(landing_url: str) -> str | None:
+    """The PDF URL a publisher's landing page declares in `citation_pdf_url`."""
+    try:
+        async with httpx.AsyncClient(
+            timeout=settings.crawler_request_timeout_seconds, follow_redirects=True
+        ) as client:
+            response = await client.get(
+                landing_url,
+                headers={"User-Agent": settings.crawler_user_agent, "Accept": "text/html"},
+            )
+        if response.status_code != 200 or "html" not in response.headers.get("Content-Type", ""):
+            return None
+        parser = PdfLinkParser(str(response.url))
+        parser.feed(response.text)
+        return urljoin(str(response.url), parser.citation_pdf_url) if parser.citation_pdf_url else None
+    except Exception as exc:
+        logger.warning("citation_pdf_url lookup failed for %s: %s", landing_url, exc)
+        return None
 
 
 def has_full_text_pdf(paper: dict) -> bool:
@@ -485,11 +672,17 @@ class PdfLinkParser(HTMLParser):
         super().__init__()
         self.base_url = base_url
         self.links: list[str] = []
+        # Highwire `citation_pdf_url`: the publisher's own statement of where the
+        # PDF lives, and more reliable than any "*.pdf" anchor on the page.
+        self.citation_pdf_url: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        if tag == "meta" and (attr_map.get("name") or "").lower() == "citation_pdf_url" and attr_map.get("content"):
+            self.citation_pdf_url = self.citation_pdf_url or attr_map["content"]
+            return
         if tag != "a":
             return
-        attr_map = dict(attrs)
         href = attr_map.get("href")
         if href and ".pdf" in href.lower():
             self.links.append(href)

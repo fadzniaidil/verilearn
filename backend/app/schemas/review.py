@@ -75,6 +75,21 @@ class CheckCoverage(BaseModel):
     vault_attached: bool
 
 
+class SecondBrainStagingDetail(BaseModel):
+    """A paper a supervisor approved for the Second Brain, awaiting vault import."""
+
+    id: str
+    doi: str | None = None
+    title: str
+    status: Literal["staged", "imported", "rejected"]
+    license: str | None = None
+    created_at: datetime
+    # The vault import step's hand-back (status, reason, paper_note, ...); a
+    # `failed` result leaves status 'staged' because the vault will retry.
+    import_result_json: dict | None = None
+    ai_check_status: Literal["pending", "consistent", "uncertain", "mismatch", "unavailable"] = "pending"
+
+
 class ReferenceCrawlRecommendationDetail(BaseModel):
     reference_id: str
     bibliography_index: int | None = None
@@ -92,9 +107,24 @@ class ReferenceCrawlRecommendationDetail(BaseModel):
     best_candidate_source: str | None = None
     best_match_confidence: float | None = None
     best_candidate_url: str | None = None
+    best_candidate_year: int | None = None
+    # {"year_match": bool | None, "author_match": bool | None}: why a close
+    # title was still not accepted as the cited work.
+    best_candidate_identity: dict | None = None
     candidate_full_text_url: str | None = None
     candidate_copy_kind: str | None = None
     candidate_copy_label: str | None = None
+    # Crossref table-of-contents check of the cited journal issue; None when the
+    # reference is not a journal citation with a page range. See
+    # services/references/venue_check.py for the status values.
+    venue_check: dict | None = None
+    candidate_license: str | None = None
+    # doi.org resolution of the DOI the student cited (any registry). See
+    # `_resolve_cited_doi` in services/references/submission_crawler.py.
+    doi_resolution: dict | None = None
+    candidate_oa_status: str | None = None
+    # Set once a supervisor has staged this candidate's PDF for the vault.
+    second_brain_staging: SecondBrainStagingDetail | None = None
     status: Literal["candidate_found", "no_candidate_found"]
     created_at: datetime
 

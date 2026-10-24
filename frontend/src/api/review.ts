@@ -104,12 +104,84 @@ export type ReferenceCrawlRecommendation = {
   best_candidate_source: string | null
   best_match_confidence: number | null
   best_candidate_url: string | null
+  best_candidate_year: number | null
+  best_candidate_identity: { year_match: boolean | null; author_match: boolean | null } | null
   candidate_full_text_url: string | null
   /** author_uploaded | preprint | other - what the full-text link actually is. */
   candidate_copy_kind: string | null
   candidate_copy_label: string | null
+  venue_check: VenueCheck | null
+  candidate_license: string | null
+  doi_resolution: DoiResolution | null
+  candidate_oa_status: string | null
+  second_brain_staging: SecondBrainStaging | null
   status: 'candidate_found' | 'no_candidate_found'
   created_at: string
+}
+
+/** A paper a supervisor approved for the Second Brain; the vault tooling imports it. */
+export type SecondBrainStaging = {
+  id: string
+  doi: string
+  title: string
+  status: 'staged' | 'imported' | 'rejected'
+  license: string | null
+  created_at: string
+  /** Hand-back from the vault's `import-staged` step; `failed` means it will retry. */
+  import_result_json: {
+    status: 'imported' | 'rejected' | 'failed'
+    reason: string
+    paper_note?: string | null
+    duplicate?: boolean
+    validation_passed?: boolean
+  } | null
+}
+
+export async function stageForSecondBrain(
+  submissionId: string,
+  referenceId: string,
+): Promise<SecondBrainStaging> {
+  const response = await fetch(
+    `/api/submissions/${submissionId}/references/${referenceId}/second-brain`,
+    { method: 'POST' },
+  )
+  return parseResponse<SecondBrainStaging>(response)
+}
+
+/** What doi.org says about the DOI the student cited, across every registry. */
+export type DoiResolution = {
+  status: 'resolved' | 'not_registered' | 'lookup_failed'
+  doi: string
+  registered_title?: string
+  registered_year?: number | null
+  title_similarity?: number
+  year_match?: boolean | null
+  author_match?: boolean | null
+  agrees?: boolean
+}
+
+export type VenueArticle = { title: string; page: string | null; doi: string | null }
+
+/** Crossref table-of-contents check of the journal issue a reference cites. */
+export type VenueCheck = {
+  status:
+    | 'found_in_issue'
+    | 'pages_occupied'
+    | 'not_in_issue'
+    | 'issue_not_indexed'
+    | 'journal_not_found'
+    | 'lookup_failed'
+  journal: string
+  volume: string
+  issue: string | null
+  first_page: number
+  last_page: number
+  year: number | null
+  issn?: string
+  issue_article_count?: number
+  issue_articles?: VenueArticle[]
+  occupying_articles?: VenueArticle[]
+  matched?: VenueArticle
 }
 
 export type ReviewQueueDetail = {

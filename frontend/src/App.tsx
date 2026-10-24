@@ -64,6 +64,7 @@ import { ExaminerPage } from './pages/ExaminerPage'
 import { CoordinatorPage } from './pages/CoordinatorPage'
 import { MenuManagementPage } from './pages/MenuManagementPage'
 import { ResearchPapersPage } from './pages/ResearchPapersPage'
+import { SecondBrainPage } from './pages/SecondBrainPage'
 import {
   initialDecisionForm,
   initialForm,
@@ -970,6 +971,10 @@ function App() {
               onRefresh={handleLoadMarkdownPapers}
               onOpenPaper={handleOpenMarkdownPaper}
             />
+          )}
+
+          {activePage === 'second-brain' && can('research_library:view') && (
+            <SecondBrainPage isAdmin={session?.user.role === 'admin'} />
           )}
 
           {activePage === 'admin' && can('users:manage') && (
