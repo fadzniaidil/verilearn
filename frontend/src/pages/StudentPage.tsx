@@ -27,6 +27,7 @@ import { buildSubmissionFlows, railIndex, type SubmissionFlow } from '../lib/sub
 import type { FormState } from '../types'
 import type { ThesisKnowledgeGraph } from '../api/secondBrain'
 import { ThesisKnowledgeGraphPanel } from '../components/second-brain/ThesisKnowledgeGraphPanel'
+import './student.css'
 
 /**
  * Builds the four-step rail for the selected submission. It repeats the table's
@@ -177,7 +178,7 @@ export function StudentPage(props: {
   }
 
   return (
-    <>
+    <div className="student-workspace">
       <PageHeader
         eyebrow="Student workspace"
         title="Your thesis submissions"
@@ -193,7 +194,7 @@ export function StudentPage(props: {
         }
       />
 
-      <div className="student-stats mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="student-stats mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Submission overview">
         <StatTile
           label="Submissions"
           value={String(flows.length)}
@@ -220,7 +221,7 @@ export function StudentPage(props: {
         />
       </div>
 
-      <div className="mb-6">
+      <div className="student-ledger mb-6">
         <SubmissionsTable
           flows={flows}
           selectedId={submission?.id ?? null}
@@ -238,7 +239,7 @@ export function StudentPage(props: {
         />
       ) : (
         <>
-          <section className="mb-6 rounded-[var(--r-md)] border border-[var(--line)] bg-[var(--surface)] px-5 py-5 shadow-[var(--shadow-1)]">
+          <section className="student-selected mb-6 rounded-[var(--r-md)] border border-[var(--line)] bg-[var(--surface)] px-5 py-5 shadow-[var(--shadow-1)]">
             <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
               <div className="min-w-0">
                 <p className="font-[family-name:var(--font-mono)] text-[0.6875rem] uppercase tracking-[0.14em] text-[var(--text-3)]">
@@ -257,7 +258,7 @@ export function StudentPage(props: {
             <WorkflowSteps steps={detailSteps(selectedFlow)} />
           </section>
 
-          <div className="row g-4">
+          <div className="student-detail-grid row g-4">
             <div className="col-lg-8">
               <div className="mb-4">
                 <CurrentSubmissionCard
@@ -365,6 +366,6 @@ export function StudentPage(props: {
         onClose={() => setIsSubmissionModalOpen(false)}
         onSubmit={handleCreateSubmission}
       />
-    </>
+    </div>
   )
 }

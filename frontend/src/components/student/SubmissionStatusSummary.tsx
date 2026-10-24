@@ -13,70 +13,47 @@ export function SubmissionStatusSummary({
   feedbackCount: number
 }) {
   const latestVersion = submission?.versions.at(-1) ?? null
+  const items = [
+    { label: 'Submission', value: submission?.status.replaceAll('_', ' ') ?? 'Not started' },
+    { label: 'Latest draft', value: latestVersion ? `Version ${latestVersion.version_number}` : 'No draft yet' },
+    { label: 'Risk assessment', value: scoringResult?.risk_assessment.risk_level.replaceAll('_', ' ') ?? 'Pending' },
+    { label: 'Feedback', value: feedbackCount > 0 ? `${feedbackCount} item${feedbackCount === 1 ? '' : 's'}` : 'Pending' },
+  ]
 
   return (
-    <div className="card mt-4">
-      <div className="card-header card-heading">
-        <h2 className="h5 mb-0">Status Summary</h2>
-      </div>
-      <div className="card-body pt-2">
-        {!submission ? (
-          <p className="text-sm text-secondary mb-0">
-            No submission yet. Create your first thesis submission to begin verification.
-          </p>
-        ) : (
-          <div className="row g-3">
-            <div className="col-md-3 col-6">
-              <div className="metric-box compact-metric">
-                <p className="text-xs text-secondary mb-1">Submission</p>
-                <strong>{submission.status}</strong>
-              </div>
-            </div>
-            <div className="col-md-3 col-6">
-              <div className="metric-box compact-metric">
-                <p className="text-xs text-secondary mb-1">Latest version</p>
-                <strong>{latestVersion ? `v${latestVersion.version_number}` : 'None'}</strong>
-              </div>
-            </div>
-            <div className="col-md-3 col-6">
-              <div className="metric-box compact-metric">
-                <p className="text-xs text-secondary mb-1">Risk</p>
-                <strong>
-                  {scoringResult ? `${scoringResult.risk_assessment.risk_level}` : 'Pending'}
-                </strong>
-              </div>
-            </div>
-            <div className="col-md-3 col-6">
-              <div className="metric-box compact-metric">
-                <p className="text-xs text-secondary mb-1">Feedback</p>
-                <strong>{feedbackCount > 0 ? `${feedbackCount} item` : 'Pending'}</strong>
-              </div>
-            </div>
-            {latestAnalysis && (
-              <div className="col-12">
-                <p className="text-sm text-secondary mb-0">
-                  Analysis found {latestAnalysis.citation_count} citations and{' '}
-                  {latestAnalysis.reference_count} references. Automated checks support review
-                  and do not replace supervisor judgement.
-                </p>
-              </div>
-            )}
-            {scoringResult && (
-              <div className="col-12">
-                <div className="d-flex flex-wrap align-items-center gap-2">
-                  <span className="badge bg-gradient-secondary">
-                    {scoringResult.rubric_score.total_score}/20 rubric score
-                  </span>
-                  <RiskBadge level={scoringResult.risk_assessment.risk_level} />
-                  <span className="badge bg-gradient-info">
-                    {scoringResult.risk_assessment.routing_decision.replaceAll('_', ' ')}
-                  </span>
-                </div>
-              </div>
-            )}
+    <section className="student-summary" aria-labelledby="student-summary-heading">
+      <header className="student-panel-header">
+        <div>
+          <h2 id="student-summary-heading">At a glance</h2>
+          <p>The latest recorded state of this draft.</p>
+        </div>
+      </header>
+      <dl className="student-summary-grid">
+        {items.map((item) => (
+          <div key={item.label}>
+            <dt>{item.label}</dt>
+            <dd>{item.value}</dd>
           </div>
-        )}
-      </div>
-    </div>
+        ))}
+      </dl>
+      {(latestAnalysis || scoringResult) && (
+        <div className="student-summary-evidence">
+          {latestAnalysis && (
+            <p>
+              The check found <strong>{latestAnalysis.citation_count} citations</strong> and{' '}
+              <strong>{latestAnalysis.reference_count} references</strong>. Automated checks help
+              prioritize review; your supervisor makes the academic decision.
+            </p>
+          )}
+          {scoringResult && (
+            <div className="student-summary-signals">
+              <span>{scoringResult.rubric_score.total_score}/20 rubric score</span>
+              <RiskBadge level={scoringResult.risk_assessment.risk_level} />
+              <span>{scoringResult.risk_assessment.routing_decision.replaceAll('_', ' ')}</span>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
   )
 }

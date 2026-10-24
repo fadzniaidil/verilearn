@@ -39,6 +39,11 @@ function shortenLabel(label: string, limit = 24) {
   return label.length > limit ? `${label.slice(0, limit - 1)}…` : label
 }
 
+function displayValue(value: unknown): string {
+  if (Array.isArray(value)) return value.map((item) => String(item).replaceAll('_', ' ')).join(', ') || 'None'
+  return String(value).replaceAll('_', ' ')
+}
+
 export function ThesisKnowledgeGraphPanel(props: {
   graph: ThesisKnowledgeGraph | null
   isLoading: boolean
@@ -56,6 +61,11 @@ export function ThesisKnowledgeGraphPanel(props: {
   )
   const visibleIds = useMemo(() => new Set(displayedNodes.map((node) => node.id)), [displayedNodes])
   const selectedNode = props.graph?.nodes.find((node) => node.id === selectedNodeId) ?? null
+  const selectedEdges = props.graph?.edges.filter((edge) =>
+    selectedNode && (edge.source === selectedNode.id || edge.target === selectedNode.id) &&
+    visibleIds.has(edge.source) && visibleIds.has(edge.target),
+  ) ?? []
+  const nodeLabels = new Map(props.graph?.nodes.map((node) => [node.id, node.label]) ?? [])
   const nodeDegrees = useMemo(() => {
     const degrees = new Map<string, number>()
     props.graph?.edges.forEach((edge) => {
@@ -148,22 +158,49 @@ export function ThesisKnowledgeGraphPanel(props: {
           </svg>
         </div>
         {selectedNode && (
-          <div className="metric-box mt-4">
-            <div className="d-flex flex-wrap gap-2 mb-2">
-              <span className="badge bg-gradient-secondary">{selectedNode.node_type}</span>
-              {selectedNode.requires_human_review && <span className="badge bg-danger">human review required</span>}
+          <section className="graph-inspector mt-4" aria-label="Selected evidence details">
+            <div className="graph-inspector-heading">
+              <div>
+                <span className="graph-inspector-kind">{selectedNode.node_type.replaceAll('_', ' ')}</span>
+                <h3>{selectedNode.label}</h3>
+              </div>
+              {selectedNode.requires_human_review && <span className="graph-inspector-review">Needs supervisor review</span>}
             </div>
-            <p className="text-sm font-weight-bold">{selectedNode.label}</p>
-            {Object.entries(selectedNode.metadata).map(([key, value]) => value !== null && value !== '' && (
-              <p className="text-xs mb-1" key={key}><strong>{key.replaceAll('_', ' ')}:</strong> {Array.isArray(value) ? value.join(', ') || 'none' : String(value)}</p>
-            ))}
-            <h3 className="h6 mt-3">Relationships</h3>
-            <ul className="text-xs mb-0">
-              {props.graph.edges.filter((edge) => edge.source === selectedNode.id || edge.target === selectedNode.id).filter((edge) => visibleIds.has(edge.source) && visibleIds.has(edge.target)).map((edge, index) => (
-                <li key={`${edge.source}-${edge.relationship}-${edge.target}-${index}`}>{edge.source === selectedNode.id ? `${edge.relationship} → ${edge.target}` : `${edge.source} → ${edge.relationship}`}</li>
-              ))}
-            </ul>
-          </div>
+            {selectedNode.metadata.explanation != null && String(selectedNode.metadata.explanation).trim() && (
+              <p className="graph-inspector-explanation">{String(selectedNode.metadata.explanation)}</p>
+            )}
+            <dl className="graph-inspector-facts">
+              {Object.entries(selectedNode.metadata)
+                .filter(([key, value]) => key !== 'explanation' && value !== null && value !== '')
+                .slice(0, 3)
+                .map(([key, value]) => (
+                  <div key={key}><dt>{key.replaceAll('_', ' ')}</dt><dd>{displayValue(value)}</dd></div>
+                ))}
+            </dl>
+            {selectedEdges.length > 0 && (
+              <div className="graph-inspector-links">
+                <h4>Connected evidence</h4>
+                <ul>
+                  {selectedEdges.map((edge, index) => {
+                    const otherId = edge.source === selectedNode.id ? edge.target : edge.source
+                    return <li key={`${edge.source}-${edge.relationship}-${edge.target}-${index}`}><span>{edge.relationship.replaceAll('_', ' ')}</span><strong>{nodeLabels.get(otherId) ?? 'Related item'}</strong></li>
+                  })}
+                </ul>
+              </div>
+            )}
+            {Object.keys(selectedNode.metadata).length > 3 && (
+              <details className="graph-inspector-raw">
+                <summary>Technical details</summary>
+                <dl>
+                  {Object.entries(selectedNode.metadata)
+                    .filter(([key, value]) => key !== 'explanation' && value !== null && value !== '')
+                    .slice(3)
+                    .map(([key, value]) => <div key={key}><dt>{key.replaceAll('_', ' ')}</dt><dd>{displayValue(value)}</dd></div>)}
+                  <div><dt>Record ID</dt><dd>{selectedNode.id}</dd></div>
+                </dl>
+              </details>
+            )}
+          </section>
         )}
       </div>
     </section>

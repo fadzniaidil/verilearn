@@ -53,9 +53,7 @@ export function CurrentSubmissionCard(props: {
   return (
     <section className="rounded-[var(--r-md)] border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-1)]">
       <header className="border-b border-[var(--line)] px-5 py-4">
-        <p className="font-[family-name:var(--font-mono)] text-[0.6875rem] uppercase tracking-[0.14em] text-[var(--text-3)]">
-          Next step
-        </p>
+        <p className="font-[family-name:var(--font-mono)] text-[0.6875rem] uppercase tracking-[0.14em] text-[var(--text-3)]">Your next step</p>
         <h3 className="mt-1 font-[family-name:var(--font-ui)] text-[1.0625rem] font-semibold tracking-tight text-[var(--text)]">
           {flow.nextAction}
         </h3>
@@ -108,12 +106,12 @@ export function CurrentSubmissionCard(props: {
               ? 'Uploading…'
               : isResubmission
                 ? `Submit version ${flow.versionCount + 1}`
-                : 'Submit version 1'}
+                : 'Submit first draft'}
           </button>
           {latestVersion && (
             <button
               type="button"
-              className={primaryButton}
+              className={latestAnalysis ? secondaryButton : primaryButton}
               disabled={props.isAnalyzing}
               onClick={props.onRunVerification}
             >

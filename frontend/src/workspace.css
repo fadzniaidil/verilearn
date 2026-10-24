@@ -102,6 +102,11 @@ button:active:not(:disabled) { transform: scale(.98); }
 .dashboard-next { background: var(--ink-900); border-radius: 20px; padding: 1.8rem; }
 .dashboard-next h3 { font-size: 1.55rem; letter-spacing: -.025em; }
 .dashboard-progress { padding: 1.35rem; background: #eaf0f8; border-radius: 20px; }
+.supervisor-analytics { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); overflow: clip; }
+.supervisor-analytics > summary { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.15rem 1.35rem; cursor: pointer; color: var(--text); font-weight: 650; list-style-position: inside; }
+.supervisor-analytics > summary span { color: var(--text-2); font-size: .82rem; font-weight: 400; }
+.supervisor-analytics > div { padding: 0 1.35rem 1.35rem; }
+@media (max-width: 600px) { .supervisor-analytics > summary { align-items: flex-start; flex-direction: column; gap: .25rem; } }
 
 /* The sign-in composition: an annotated research page and a focused form. */
 .auth-page { background: #f3f6fb; padding: 0 clamp(1rem, 4vw, 4.5rem) 2rem; }
@@ -267,3 +272,44 @@ button:active:not(:disabled) { transform: scale(.98); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } button:active:not(:disabled) { transform: none; } }
 @media (prefers-reduced-transparency: reduce) { .app-topbar { background: white; backdrop-filter: none; -webkit-backdrop-filter: none; } }
 @media (prefers-contrast: more) { :root { --text-2: #253c59; --text-3: #324963; --line: #71849d; --line-strong: #53657c; } .app-topbar { background: white; border-color: var(--line); } }
+
+/* The dark navigation is the binding of the verification ledger: the working
+   paper stays light, while navigation remains visually separate from evidence. */
+.app-sidenav, .sidenav { background: #142b46; border-right-color: #142b46; color: #f4f8fc; }
+.sidenav-brand { border-bottom: 1px solid #ffffff25; }
+.app-sidenav .project-logo strong { color: #f4f8fc; }
+.app-sidenav .project-logo span { color: #afc0d1; }
+.app-sidenav .project-logo-mark { color: #92c9d4; }
+.sidebar-context { background: #ffffff0d; border-color: #ffffff1e; }
+.sidebar-context-label, .sidebar-section-label { color: #afc0d1; }
+.sidebar-role { color: #fff; }
+.sidenav .nav-link { color: #c6d4e2; }
+.sidenav .nav-link:hover { background: #ffffff18; color: #fff; }
+.sidenav .nav-link.active { background: #fff; color: #173f65; box-shadow: inset 3px 0 #5ea5b5; }
+.sidenav .nav-link.active .nav-icon { color: #173f65; }
+.sidebar-toggle { color: #d4e0eb; border-color: #ffffff40; }
+.sidebar-toggle:hover { background: #ffffff1a; color: #fff; }
+@media (prefers-contrast: more) { .sidenav .nav-link { color: #fff; } .sidenav .nav-link.active { outline: 2px solid #fff; outline-offset: -2px; } }
+
+/* Selected graph evidence reads like a review note, with trace data available
+   on demand instead of exposed as a long list of internal identifiers. */
+.graph-inspector { border: 1px solid var(--line-strong); border-radius: var(--r-md); background: #fff; overflow: hidden; }
+.graph-inspector-heading { display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: .8rem 1.5rem; padding: 1.2rem 1.4rem 1rem; border-bottom: 1px solid var(--line); }
+.graph-inspector-kind { display: block; margin-bottom: .25rem; color: var(--text-2); font: 600 .72rem/1.4 var(--font-ui); text-transform: capitalize; }
+.graph-inspector-heading h3 { margin: 0; color: var(--text); font: 650 clamp(1.05rem, 2vw, 1.3rem)/1.3 var(--font-ui); overflow-wrap: anywhere; }
+.graph-inspector-review { padding: .4rem .65rem; border: 1px solid var(--conflict-line); border-radius: var(--r-pill); background: var(--conflict-bg); color: var(--conflict); font-size: .75rem; font-weight: 650; }
+.graph-inspector-explanation { max-width: 75ch; margin: 0; padding: 1.1rem 1.4rem; color: var(--text); font-size: .94rem; line-height: 1.65; }
+.graph-inspector-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .7rem; margin: 0; padding: 0 1.4rem 1.25rem; }
+.graph-inspector-facts > div { min-width: 0; padding: .8rem .9rem; border-radius: var(--r-sm); background: var(--surface-sunken); }
+.graph-inspector-facts dt, .graph-inspector-raw dt { color: var(--text-2); font-size: .73rem; text-transform: capitalize; }
+.graph-inspector-facts dd, .graph-inspector-raw dd { margin: .25rem 0 0; color: var(--text); font-size: .82rem; font-weight: 600; overflow-wrap: anywhere; }
+.graph-inspector-links { padding: 1rem 1.4rem; border-top: 1px solid var(--line); }
+.graph-inspector-links h4 { margin: 0 0 .65rem; font: 650 .83rem/1.4 var(--font-ui); }
+.graph-inspector-links ul { display: grid; gap: .5rem; padding: 0; margin: 0; list-style: none; }
+.graph-inspector-links li { display: flex; align-items: baseline; gap: .6rem; min-width: 0; font-size: .8rem; }
+.graph-inspector-links li span { color: var(--text-2); white-space: nowrap; text-transform: capitalize; }
+.graph-inspector-links li strong { font-weight: 600; overflow-wrap: anywhere; }
+.graph-inspector-raw { padding: .85rem 1.4rem 1rem; border-top: 1px solid var(--line); }
+.graph-inspector-raw summary { cursor: pointer; color: var(--text-2); font-size: .78rem; font-weight: 600; }
+.graph-inspector-raw dl { display: grid; gap: .65rem; margin: .8rem 0 0; }
+@media (max-width: 600px) { .graph-inspector-heading, .graph-inspector-explanation, .graph-inspector-links { padding-inline: 1rem; } .graph-inspector-facts { padding-inline: 1rem; } .graph-inspector-links li { flex-wrap: wrap; gap: .1rem .5rem; } }

@@ -496,6 +496,13 @@ citation/reference coverage when claim analysis has not run.
 
 ### 4. Decision Routing
 
+`services/scoring/evaluation.py` and `app/scripts/evaluate_routing.py` provide a
+read-only, offline threshold evaluation for de-identified, independently
+adjudicated cases. It reports candidate auto-approvals, human review volume,
+and disagreements, while counting unjudged cases separately. The tool does
+not read the project database or change routing settings. The collection and
+validation gates are documented in `docs/evaluation-roadmap.md`.
+
 | Total | Risk | Routing |
 | ---: | --- | --- |
 | 0–8 | High | HITL review, prioritized |
@@ -830,6 +837,25 @@ From the diagram legend. Keep these distinguishable in code, status values, and 
 | Feedback / learning loop | Layer 7 → crawler and rubric engine |
 
 ## Frontend Architecture
+
+The supervisor workspace now puts its routed queue immediately before the open case's
+evidence and decision controls. Assigned submissions follow as a browsing list, and
+supervisor analytics sit in a disclosure section below the review workflow. This keeps
+the academic decision and its supporting evidence adjacent while preserving access to
+the broader roster.
+
+The student workspace scopes its visual treatment in `pages/student.css`. It keeps the
+submission list and next action prominent, presents the latest status as an evidence
+summary, and groups supervisor feedback into issues and revision guidance. The shared
+`workspace.css` separates navigation from working evidence with a dark ink rail and
+light paper surfaces; it does not change API contracts or routing behavior.
+
+`ThesisKnowledgeGraphPanel` renders selected graph nodes in a compact evidence inspector:
+the review state, plain-language explanation, key metadata, and connected evidence lead;
+technical metadata and record IDs remain available in a disclosure section for audit use.
+`VerificationEvidenceSummary` on the supervisor review screen labels Crossref outcomes
+in plain language and explicitly explains that a missing database record is not proof
+of fabrication. Match confidence remains visible beside the source and match features.
 
 ```text
 frontend/src/

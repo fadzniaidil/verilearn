@@ -2,6 +2,12 @@
 
 ## Stable Project Context
 
+Routing thresholds remain policy defaults until evaluated against a representative,
+independently adjudicated sample that includes cases the system auto-approved.
+`backend/app/services/scoring/evaluation.py` provides an offline comparison; synthetic
+examples and supervisor verdicts from routed cases alone cannot establish an
+auto-approval error rate. Keep unjudged cases separate from approvals.
+
 The Second Brain is the Obsidian vault at `research_project/second-brain`, read in place
 from `SECOND_BRAIN_VAULT_DIR`. VERILEARN reads; that vault's own CLI writes. The
 `research_library_*` tables were dropped in migration 030 — do not reintroduce a database
