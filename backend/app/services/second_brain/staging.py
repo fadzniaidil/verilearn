@@ -194,14 +194,15 @@ def _write_staged_paper(
             INSERT INTO second_brain_staging (
               id, doi, title, year, submission_id, reference_id, source_db, source_url,
               license, oa_status, source_kind, review_kind, original_filename,
-              pdf_path, manifest_path, file_size_bytes, sha256, approved_by_user_id
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+              pdf_path, manifest_path, file_size_bytes, sha256, approved_by_user_id, crawl_candidate_id
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 staging_id, row["doi"], row["title"], row["year"], row["submission_id"],
                 row["reference_id"], row["source_db"], row["source_url"], row["license"],
                 row["oa_status"], row["source_kind"], row["review_kind"], row["original_filename"],
                 str(pdf_path), str(manifest_path), len(content), sha256, actor_user_id,
+                row.get("crawl_candidate_id"),
             ),
         )
         connection.execute(

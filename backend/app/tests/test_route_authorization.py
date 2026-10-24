@@ -142,6 +142,8 @@ ANONYMOUS_PROBES = [
     ("GET", "/api/second-brain/crawl-jobs"),
     ("POST", "/api/second-brain/crawl-jobs"),
     ("GET", "/api/second-brain/crawl-jobs/any-job"),
+    ("POST", "/api/second-brain/crawl-jobs/any-job/decisions"),
+    ("POST", "/api/second-brain/crawl-jobs/any-job/stage"),
     ("GET", "/api/students/{student_id}/feedback"),
     ("GET", "/api/students/{student_id}/submissions"),
     ("GET", "/api/students/{student_id}/supervisors"),
@@ -237,6 +239,7 @@ def test_second_brain_management_is_staff_only(client, owned_submission) -> None
     # A student may not start AI paper searches for the shared vault.
     assert client.post("/api/second-brain/crawl-jobs", json={"topic": "graph neural networks"}).status_code == 403
     assert client.get("/api/second-brain/crawl-jobs").status_code == 403
+    assert client.post("/api/second-brain/crawl-jobs/any-job/stage").status_code == 403
 
 
 def test_supervisor_cannot_upload_a_version_for_the_student(client, owned_submission) -> None:

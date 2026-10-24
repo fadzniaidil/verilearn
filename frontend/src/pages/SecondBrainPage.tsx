@@ -4,11 +4,13 @@ import type { FormEvent } from 'react'
 import { fetchSecondBrainLedger, fetchVaultRuns, rerunAiCheck, startVaultRun, uploadToSecondBrain } from '../api/secondBrainLedger'
 import type { LedgerPaper, SecondBrainLedger, VaultCommand, VaultRun } from '../api/secondBrainLedger'
 import { EmptyState } from '../components/EmptyState'
+import { PaperSearchPanel } from '../components/second-brain/PaperSearchPanel'
 import { PageHeader } from '../components/PageHeader'
 import { StatTile } from '../components/StatTile'
 
 const SOURCE_LABEL: Record<LedgerPaper['source'], string> = {
-  crawl: 'AI crawl',
+  crawl: 'Reference crawl',
+  ai_crawl: 'AI paper search',
   manual_upload: 'Upload',
   pre_existing: 'Pre-existing',
 }
@@ -440,6 +442,8 @@ export function SecondBrainPage({ isAdmin }: { isAdmin: boolean }) {
         />
       </div>
 
+      <PaperSearchPanel onStaged={reloadLedger} />
+
       <div className="mb-5 grid gap-5 xl:grid-cols-2">
         <UploadForm onUploaded={() => void load()} />
         <VaultRunsPanel isAdmin={isAdmin} onImportFinished={reloadLedger} />
@@ -472,7 +476,8 @@ export function SecondBrainPage({ isAdmin }: { isAdmin: boolean }) {
             <label className="form-label" htmlFor="sb-source">Source</label>
             <select id="sb-source" className="form-select" value={source} onChange={(event) => setSource(event.target.value)}>
               <option value="all">All sources</option>
-              <option value="crawl">AI crawl</option>
+              <option value="crawl">Reference crawl</option>
+              <option value="ai_crawl">AI paper search</option>
               <option value="manual_upload">Upload</option>
               <option value="pre_existing">Pre-existing</option>
             </select>
