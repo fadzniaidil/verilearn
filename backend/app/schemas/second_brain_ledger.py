@@ -16,7 +16,7 @@ class LedgerPaper(BaseModel):
     title: str
     doi: str | None = None
     year: int | None = None
-    source: Literal["crawl", "manual_upload", "pre_existing"]
+    source: Literal["crawl", "ai_crawl", "manual_upload", "pre_existing"]
     review: Literal["human_approval", "human_upload", "not_recorded"]
     reviewer_name: str | None = None
     status: Literal["staged", "import_failed", "imported", "rejected", "in_vault"]
@@ -102,14 +102,16 @@ class PaperCrawlCandidate(BaseModel):
     ai_confidence: float | None = None
     ai_reason: str | None = None
     paper_type: str | None = None
-    decision: str
+    decision: Literal["pending", "approved", "rejected", "staged", "skipped_no_oa", "failed"]
+    staging_id: str | None = None
+    error: str | None = None
 
 
 class PaperCrawlJob(BaseModel):
     id: str
     topic: str
     params_json: dict = Field(default_factory=dict)
-    status: Literal["queued", "searching", "screening", "ready", "failed"]
+    status: Literal["queued", "searching", "screening", "ready", "staging", "failed"]
     query_plan_json: dict | None = None
     screening_status: str | None = None
     ai_provider: str | None = None
@@ -128,3 +130,17 @@ class PaperCrawlJobDetail(PaperCrawlJob):
 
 class PaperCrawlJobList(BaseModel):
     items: list[PaperCrawlJob]
+
+
+class PaperCrawlDecisionRequest(BaseModel):
+    """Approve or reject shortlisted papers. Only approved papers with a legal copy are fetched."""
+
+    approve: list[str] = Field(default_factory=list, max_length=100)
+    reject: list[str] = Field(default_factory=list, max_length=100)
+
+
+class PaperCrawlDecisionResult(BaseModel):
+    approved: int
+    rejected: int
+    skipped_no_oa: int
+    job: PaperCrawlJobDetail

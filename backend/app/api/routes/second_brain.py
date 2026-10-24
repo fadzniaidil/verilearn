@@ -6,6 +6,8 @@ from app.db.connection import get_connection
 from app.schemas.auth import AuthUser
 from app.schemas.review import SecondBrainStagingDetail
 from app.schemas.second_brain_ledger import (
+    PaperCrawlDecisionRequest,
+    PaperCrawlDecisionResult,
     PaperCrawlJob,
     PaperCrawlJobDetail,
     PaperCrawlJobList,
@@ -20,6 +22,12 @@ from app.services.second_brain.ledger import build_ledger
 from app.services.second_brain.paper_crawl.jobs import CrawlJobBusy, create_job, execute_job as execute_crawl_job
 from app.services.second_brain.paper_crawl.jobs import get_job as get_crawl_job
 from app.services.second_brain.paper_crawl.jobs import list_jobs as list_crawl_jobs
+from app.services.second_brain.paper_crawl.stage import (
+    CrawlStageError,
+    execute_staging,
+    queue_staging,
+    record_decisions,
+)
 from app.services.second_brain.staging import MAX_PDF_BYTES, StagingError, stage_uploaded_pdf
 from app.services.second_brain.vault_cli import (
     VaultRunBusy,
@@ -198,3 +206,47 @@ async def get_crawl_job_detail(
     if job is None:
         raise HTTPException(status_code=404, detail="Paper search not found")
     return PaperCrawlJobDetail(**job)
+
+
+@router.post("/crawl-jobs/{job_id}/decisions", response_model=PaperCrawlDecisionResult)
+async def post_crawl_decisions(
+    job_id: str,
+    payload: PaperCrawlDecisionRequest,
+    current_user: AuthUser = Depends(get_current_user),
+    connection: Connection = Depends(get_connection),
+) -> PaperCrawlDecisionResult:
+    """Record a supervisor's approve/reject decisions on shortlisted papers."""
+    _require_manager(current_user)
+    try:
+        counts = record_decisions(
+            connection, job_id=job_id, approve=payload.approve, reject=payload.reject, user_id=current_user.id
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Paper search not found") from exc
+    except CrawlStageError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    connection.commit()
+    return PaperCrawlDecisionResult(**counts, job=PaperCrawlJobDetail(**get_crawl_job(connection, job_id)))
+
+
+@router.post("/crawl-jobs/{job_id}/stage", response_model=PaperCrawlJob, status_code=202)
+async def post_crawl_stage(
+    job_id: str,
+    background_tasks: BackgroundTasks,
+    current_user: AuthUser = Depends(get_current_user),
+    connection: Connection = Depends(get_connection),
+) -> PaperCrawlJob:
+    """Download the approved open-access papers and stage them for the vault.
+
+    Import into the vault stays a separate, manual `import-staged` run.
+    """
+    _require_manager(current_user)
+    try:
+        queue_staging(connection, job_id=job_id, user_id=current_user.id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Paper search not found") from exc
+    except CrawlStageError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    connection.commit()
+    background_tasks.add_task(execute_staging, job_id, current_user.id)
+    return PaperCrawlJob(**get_crawl_job(connection, job_id))

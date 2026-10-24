@@ -94,19 +94,20 @@ def _assess_with_cli(
     items: list[dict], config: RuntimeAIConfig, connection=None
 ) -> PlausibilityBatch:
     """The CLI gives no schema enforcement on the wire, so validate hard here."""
-    output = run_provider_prompt(
-        f"{SYSTEM_PROMPT}\n\n"
-        "Reply with a single JSON object matching this schema and nothing else — "
-        "no Markdown fence, no preamble, no commentary:\n"
-        f"{json.dumps(PlausibilityBatch.model_json_schema())}",
-        {"prompt_version": PROMPT_VERSION, "items": items},
-        provider=config.provider,
-        model=config.model,
-        connection=connection,
-        kind="reference_plausibility",
-        prompt_version=PROMPT_VERSION,
-    )
     try:
+        output = run_provider_prompt(
+            f"{SYSTEM_PROMPT}\n\n"
+            "Reply with a single JSON object matching this schema and nothing else — "
+            "no Markdown fence, no preamble, no commentary:\n"
+            f"{json.dumps(PlausibilityBatch.model_json_schema())}",
+            {"prompt_version": PROMPT_VERSION, "items": items},
+            provider=config.provider,
+            model=config.model,
+            connection=connection,
+            kind="reference_plausibility",
+            prompt_version=PROMPT_VERSION,
+            validate=PlausibilityBatch.model_validate_json,
+        )
         return PlausibilityBatch.model_validate_json(output)
     except ValidationError as exc:
         raise ValueError("The Claude CLI returned invalid structured output") from exc

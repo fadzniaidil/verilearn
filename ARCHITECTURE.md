@@ -450,8 +450,36 @@ each candidate `high` | `medium` | `low` | `off_topic` with a reason from title,
 venue and year in batches of 20 (a failed batch stays unranked), and `jobs.py` runs the job
 as a background task with restart recovery (`recover_interrupted_crawl_jobs`). Migration
 045 adds `paper_crawl_jobs` (one in-flight job per user) and `paper_crawl_candidates`
-(`decision` defaults to `pending`). Phase 1 downloads nothing; approval, staging as
-`source_kind = ai_crawl`, and the manual `import-staged` follow in phase 2-3.
+(`decision` defaults to `pending`). The planner may also propose up to five exclude
+terms; a candidate whose title contains one as a whole word is dropped before ranking
+and the count is recorded in `query_plan_json.excluded_count`.
+
+Phases 2-3: `POST /api/second-brain/crawl-jobs/{id}/decisions` (`{approve, reject}`)
+records a person's decisions; approving a candidate with no open-access copy records
+`skipped_no_oa` instead. `POST /api/second-brain/crawl-jobs/{id}/stage` (at most 25
+approved papers) sets the job to `staging` and a background task
+(`paper_crawl/stage.py`) downloads each approved copy through `staging._download_pdf`
+(`%PDF` check, 60 MB cap) and `_write_staged_paper` with `source_kind = ai_crawl`,
+`review_kind = human_approval` and the job, topic and AI reason in the manifest; a
+paper already staged by DOI is linked, not fetched again; a failed download marks the
+candidate `failed` with the reason, and each new staging row gets the advisory metadata
+check. Migration 046 adds `ai_crawl`, `second_brain_staging.crawl_candidate_id`,
+`paper_crawl_candidates.staging_id` / `error`, and the `staging` job status
+(`recover_interrupted_staging` releases it after a restart). Ingestion stays the manual
+`import-staged` vault run. The Second Brain page's "Find papers" panel
+(`components/second-brain/PaperSearchPanel.tsx`, `api/paperCrawl.ts`) drives the whole
+flow and hides `low` / `off_topic` results by default.
+
+`run_provider_prompt` accepts an optional `validate` callable: an answer that fails it
+is never cached, and a cached answer that fails it is a miss that the next valid answer
+overwrites. The paper-crawl planner and screener, reference plausibility, claim evidence
+and the Second Brain metadata check all pass their Pydantic parser; council answers are
+free text and pass none.
+
+The frontend lazy-loads every workspace page and the Markdown/diagram renderer
+(`React.lazy` in `App.tsx`), so the entry chunk no longer carries Mermaid, KaTeX or
+Cytoscape. `.github/workflows/ci.yml` runs backend tests against a Postgres service and
+frontend lint and build on every pull request.
 
 `reference_crawl_recommendations` stores the candidate (or the explicit absence of one)
 alongside its source and similarity score. Supervisors see these suggestions in the review

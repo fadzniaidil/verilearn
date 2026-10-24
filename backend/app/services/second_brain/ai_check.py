@@ -136,6 +136,7 @@ def _assess(connection: Connection, row: dict) -> tuple[str, dict]:
             connection=connection,
             kind="second_brain_metadata_check",
             prompt_version=PROMPT_VERSION,
+            validate=MetadataCheck.model_validate_json,
         )
         check = MetadataCheck.model_validate_json(output)
     except (AIProviderError, ValidationError, ValueError) as exc:

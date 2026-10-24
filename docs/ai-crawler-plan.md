@@ -1,6 +1,6 @@
 # AI Paper Crawler for the Second Brain — Plan
 
-Status: phase 1 built (search + AI screening, no download). Date: 2026-10-25.
+Status: phases 1-3 built (search, AI screening, approval, download, staging, Find papers UI). Phase 4 (snowballing) not started. Date: 2026-10-25.
 Decisions: supervisors and admins only; topic-only seeding; `import-staged` stays a manual click.
 
 ## 1. Goal

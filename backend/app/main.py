@@ -19,6 +19,7 @@ from app.core.config import settings
 from app.db.migrate import run_migrations
 from app.services.auto_verification import recover_interrupted_runs
 from app.services.second_brain.paper_crawl.jobs import recover_interrupted_crawl_jobs
+from app.services.second_brain.paper_crawl.stage import recover_interrupted_staging
 from app.services.second_brain.vault_cli import recover_interrupted_vault_runs
 
 
@@ -32,6 +33,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     recover_interrupted_runs()
     recover_interrupted_vault_runs()
     recover_interrupted_crawl_jobs()
+    recover_interrupted_staging()
     yield
 
 

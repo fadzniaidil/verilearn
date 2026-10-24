@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 
 import { login, type AuthSession, type UserRole } from './api/auth'
 import { fetchStudentFeedback, type StudentFeedbackDetail } from './api/feedback'
@@ -54,17 +54,7 @@ import { createNavigationItem, fetchNavigationItems, updateNavigationItem, type 
 import { ProjectLogo } from './components/ProjectLogo'
 import { NavigationIcon } from './components/NavigationIcon'
 import { AppFooter } from './components/AppFooter'
-import { MarkdownDocument } from './components/MarkdownDocument'
 import { LoginPage } from './pages/LoginPage'
-import { DashboardPage } from './pages/DashboardPage'
-import { StudentPage } from './pages/StudentPage'
-import { SupervisorPage } from './pages/SupervisorPage'
-import { AdminPage } from './pages/AdminPage'
-import { ExaminerPage } from './pages/ExaminerPage'
-import { CoordinatorPage } from './pages/CoordinatorPage'
-import { MenuManagementPage } from './pages/MenuManagementPage'
-import { ResearchPapersPage } from './pages/ResearchPapersPage'
-import { SecondBrainPage } from './pages/SecondBrainPage'
 import {
   initialDecisionForm,
   initialForm,
@@ -72,6 +62,21 @@ import {
   type FormState,
   type PageKey,
 } from './types'
+
+const MarkdownDocument = lazy(() =>
+  import('./components/MarkdownDocument').then((module) => ({ default: module.MarkdownDocument })),
+)
+// Each workspace is its own chunk: a student never downloads the supervisor,
+// admin or Second Brain screens.
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((module) => ({ default: module.DashboardPage })))
+const StudentPage = lazy(() => import('./pages/StudentPage').then((module) => ({ default: module.StudentPage })))
+const SupervisorPage = lazy(() => import('./pages/SupervisorPage').then((module) => ({ default: module.SupervisorPage })))
+const AdminPage = lazy(() => import('./pages/AdminPage').then((module) => ({ default: module.AdminPage })))
+const ExaminerPage = lazy(() => import('./pages/ExaminerPage').then((module) => ({ default: module.ExaminerPage })))
+const CoordinatorPage = lazy(() => import('./pages/CoordinatorPage').then((module) => ({ default: module.CoordinatorPage })))
+const MenuManagementPage = lazy(() => import('./pages/MenuManagementPage').then((module) => ({ default: module.MenuManagementPage })))
+const ResearchPapersPage = lazy(() => import('./pages/ResearchPapersPage').then((module) => ({ default: module.ResearchPapersPage })))
+const SecondBrainPage = lazy(() => import('./pages/SecondBrainPage').then((module) => ({ default: module.SecondBrainPage })))
 
 function App() {
   const [session, setSession] = useState<AuthSession | null>(null)
@@ -868,145 +873,147 @@ function App() {
             </div>
           )}
 
-          {activePage === 'dashboard' && (
-            <DashboardPage
-              session={session}
-              submission={submission}
-              latestAnalysis={latestAnalysis}
-              scoringResult={scoringResult}
-              queueStats={queueStats}
-              workspaceLabel={workspaceItem?.label.toLowerCase()}
-              onOpenWorkspace={workspaceItem ? () => navigateTo(workspaceItem) : undefined}
-            />
-          )}
+          <Suspense fallback={<p className="text-[0.875rem] text-[var(--text-3)]">Loading…</p>}>
+            {activePage === 'dashboard' && (
+              <DashboardPage
+                session={session}
+                submission={submission}
+                latestAnalysis={latestAnalysis}
+                scoringResult={scoringResult}
+                queueStats={queueStats}
+                workspaceLabel={workspaceItem?.label.toLowerCase()}
+                onOpenWorkspace={workspaceItem ? () => navigateTo(workspaceItem) : undefined}
+              />
+            )}
 
-          {activePage === 'student' && can('submission:create') && (
-            <StudentPage
-              versionComparison={versionComparison}
-              form={form}
-              setForm={setForm}
-              submission={submission}
-              studentSubmissions={studentSubmissions}
-              selectedFile={selectedFile}
-              setSelectedFile={setSelectedFile}
-              latestAnalysis={latestAnalysis}
-              claimAnalysis={claimAnalysis}
-              scoringResult={scoringResult}
-              studentFeedback={studentFeedback}
-              assignedSupervisors={assignedSupervisors}
-              isCreating={isCreating}
-              isUploading={isUploading}
-              isAnalyzing={isAnalyzing}
-              isVerifying={isVerifying}
-              isScoring={isScoring}
-              isLoadingFeedback={isLoadingFeedback}
-              isLoadingAssignedSupervisors={isLoadingAssignedSupervisors}
-              isLoadingStudentSubmissions={isLoadingStudentSubmissions}
-              onCreateSubmission={handleCreateSubmission}
-              onUpload={handleUpload}
-              verificationRun={verificationRun}
-              onRunVerification={handleRunVerification}
-              onAnalyze={handleAnalyze}
-              onRefreshAnalysis={handleRefreshAnalysis}
-              onVerifyReferences={handleVerifyReferences}
-              onAnalyzeClaims={handleAnalyzeClaims}
-              onScoreAndRoute={handleScoreAndRoute}
-              /* Called with no arguments on purpose: these handlers take an
-                 optional student id first, and passing them straight to onClick
-                 would hand them the click event as that id. */
-              onLoadFeedback={() => void handleLoadFeedback()}
-              onLoadAssignedSupervisors={() => void handleLoadAssignedSupervisors()}
-              onLoadStudentSubmissions={() => void handleLoadStudentSubmissions()}
-              onSelectSubmission={(next) => {
-                setSubmission(next)
-                setVerificationRun(null)
-              }}
-              onOpenMarkdown={handleOpenMarkdown}
-              onConvertMarkdown={handleConvertMarkdown}
-              thesisKnowledgeGraph={thesisKnowledgeGraph}
-              isLoadingThesisKnowledgeGraph={isLoadingThesisKnowledgeGraph}
-              onOpenThesisKnowledgeGraph={() => submission && handleOpenThesisKnowledgeGraph(submission.id)}
-              onCloseThesisKnowledgeGraph={() => setThesisKnowledgeGraph(null)}
-            />
-          )}
+            {activePage === 'student' && can('submission:create') && (
+              <StudentPage
+                versionComparison={versionComparison}
+                form={form}
+                setForm={setForm}
+                submission={submission}
+                studentSubmissions={studentSubmissions}
+                selectedFile={selectedFile}
+                setSelectedFile={setSelectedFile}
+                latestAnalysis={latestAnalysis}
+                claimAnalysis={claimAnalysis}
+                scoringResult={scoringResult}
+                studentFeedback={studentFeedback}
+                assignedSupervisors={assignedSupervisors}
+                isCreating={isCreating}
+                isUploading={isUploading}
+                isAnalyzing={isAnalyzing}
+                isVerifying={isVerifying}
+                isScoring={isScoring}
+                isLoadingFeedback={isLoadingFeedback}
+                isLoadingAssignedSupervisors={isLoadingAssignedSupervisors}
+                isLoadingStudentSubmissions={isLoadingStudentSubmissions}
+                onCreateSubmission={handleCreateSubmission}
+                onUpload={handleUpload}
+                verificationRun={verificationRun}
+                onRunVerification={handleRunVerification}
+                onAnalyze={handleAnalyze}
+                onRefreshAnalysis={handleRefreshAnalysis}
+                onVerifyReferences={handleVerifyReferences}
+                onAnalyzeClaims={handleAnalyzeClaims}
+                onScoreAndRoute={handleScoreAndRoute}
+                /* Called with no arguments on purpose: these handlers take an
+                   optional student id first, and passing them straight to onClick
+                   would hand them the click event as that id. */
+                onLoadFeedback={() => void handleLoadFeedback()}
+                onLoadAssignedSupervisors={() => void handleLoadAssignedSupervisors()}
+                onLoadStudentSubmissions={() => void handleLoadStudentSubmissions()}
+                onSelectSubmission={(next) => {
+                  setSubmission(next)
+                  setVerificationRun(null)
+                }}
+                onOpenMarkdown={handleOpenMarkdown}
+                onConvertMarkdown={handleConvertMarkdown}
+                thesisKnowledgeGraph={thesisKnowledgeGraph}
+                isLoadingThesisKnowledgeGraph={isLoadingThesisKnowledgeGraph}
+                onOpenThesisKnowledgeGraph={() => submission && handleOpenThesisKnowledgeGraph(submission.id)}
+                onCloseThesisKnowledgeGraph={() => setThesisKnowledgeGraph(null)}
+              />
+            )}
 
-          {activePage === 'supervisor' && can('review_queue:view') && (
-            <SupervisorPage
-              canDecide={can('review_queue:decide')}
-              reviewQueue={reviewQueue}
-              supervisorSubmissions={supervisorSubmissions}
-              reviewDetail={reviewDetail}
-              decisionForm={decisionForm}
-              setDecisionForm={setDecisionForm}
-              supervisorDashboard={supervisorDashboard}
-              dashboardSupervisorId={dashboardSupervisorId}
-              dashboardMode={session.user.role === 'supervisor' ? 'self' : 'lookup'}
-              setDashboardSupervisorId={setDashboardSupervisorId}
-              isLoadingQueue={isLoadingQueue}
-              isSubmittingDecision={isSubmittingDecision}
-              isLoadingDashboard={isLoadingDashboard}
-              isLoadingSupervisorSubmissions={isLoadingSupervisorSubmissions}
-              evidenceWorkspace={evidenceWorkspace}
-              isLoadingEvidenceWorkspace={isLoadingEvidenceWorkspace}
-              onRefreshQueue={handleRefreshQueue}
-              onOpenReview={handleOpenReview}
-              onSubmitDecision={handleSubmitDecision}
-              onReloadDetail={handleReloadReviewDetail}
-              versionComparison={versionComparison}
-              onLoadDashboard={handleLoadDashboard}
-              onLoadSupervisorSubmissions={() => void handleLoadSupervisorSubmissions()}
-              onOpenEvidenceWorkspace={handleOpenEvidenceWorkspace}
-              onCloseEvidenceWorkspace={() => setEvidenceWorkspace(null)}
-              thesisKnowledgeGraph={thesisKnowledgeGraph}
-              isLoadingThesisKnowledgeGraph={isLoadingThesisKnowledgeGraph}
-              onOpenThesisKnowledgeGraph={handleOpenThesisKnowledgeGraph}
-              onCloseThesisKnowledgeGraph={() => setThesisKnowledgeGraph(null)}
-            />
-          )}
+            {activePage === 'supervisor' && can('review_queue:view') && (
+              <SupervisorPage
+                canDecide={can('review_queue:decide')}
+                reviewQueue={reviewQueue}
+                supervisorSubmissions={supervisorSubmissions}
+                reviewDetail={reviewDetail}
+                decisionForm={decisionForm}
+                setDecisionForm={setDecisionForm}
+                supervisorDashboard={supervisorDashboard}
+                dashboardSupervisorId={dashboardSupervisorId}
+                dashboardMode={session.user.role === 'supervisor' ? 'self' : 'lookup'}
+                setDashboardSupervisorId={setDashboardSupervisorId}
+                isLoadingQueue={isLoadingQueue}
+                isSubmittingDecision={isSubmittingDecision}
+                isLoadingDashboard={isLoadingDashboard}
+                isLoadingSupervisorSubmissions={isLoadingSupervisorSubmissions}
+                evidenceWorkspace={evidenceWorkspace}
+                isLoadingEvidenceWorkspace={isLoadingEvidenceWorkspace}
+                onRefreshQueue={handleRefreshQueue}
+                onOpenReview={handleOpenReview}
+                onSubmitDecision={handleSubmitDecision}
+                onReloadDetail={handleReloadReviewDetail}
+                versionComparison={versionComparison}
+                onLoadDashboard={handleLoadDashboard}
+                onLoadSupervisorSubmissions={() => void handleLoadSupervisorSubmissions()}
+                onOpenEvidenceWorkspace={handleOpenEvidenceWorkspace}
+                onCloseEvidenceWorkspace={() => setEvidenceWorkspace(null)}
+                thesisKnowledgeGraph={thesisKnowledgeGraph}
+                isLoadingThesisKnowledgeGraph={isLoadingThesisKnowledgeGraph}
+                onOpenThesisKnowledgeGraph={handleOpenThesisKnowledgeGraph}
+                onCloseThesisKnowledgeGraph={() => setThesisKnowledgeGraph(null)}
+              />
+            )}
 
-          {activePage === 'research-papers' && can('research_library:view') && (
-            <ResearchPapersPage
-              papers={markdownPapers}
-              isLoading={isLoadingMarkdownPapers}
-              onRefresh={handleLoadMarkdownPapers}
-              onOpenPaper={handleOpenMarkdownPaper}
-            />
-          )}
+            {activePage === 'research-papers' && can('research_library:view') && (
+              <ResearchPapersPage
+                papers={markdownPapers}
+                isLoading={isLoadingMarkdownPapers}
+                onRefresh={handleLoadMarkdownPapers}
+                onOpenPaper={handleOpenMarkdownPaper}
+              />
+            )}
 
-          {activePage === 'second-brain' && can('research_library:view') && (
-            <SecondBrainPage isAdmin={session?.user.role === 'admin'} />
-          )}
+            {activePage === 'second-brain' && can('research_library:view') && (
+              <SecondBrainPage isAdmin={session?.user.role === 'admin'} />
+            )}
 
-          {activePage === 'admin' && can('users:manage') && (
-            <AdminPage session={session} />
-          )}
+            {activePage === 'admin' && can('users:manage') && (
+              <AdminPage session={session} />
+            )}
 
-          {activePage === 'examiner' && can('rubric:view') && (
-            <ExaminerPage
-              reviewQueue={reviewQueue}
-              reviewDetail={reviewDetail}
-              onRefreshQueue={handleRefreshQueue}
-              onOpenReview={handleOpenReview}
-              isLoadingQueue={isLoadingQueue}
-              thesisKnowledgeGraph={thesisKnowledgeGraph}
-              isLoadingThesisKnowledgeGraph={isLoadingThesisKnowledgeGraph}
-              onCloseThesisKnowledgeGraph={() => setThesisKnowledgeGraph(null)}
-            />
-          )}
+            {activePage === 'examiner' && can('rubric:view') && (
+              <ExaminerPage
+                reviewQueue={reviewQueue}
+                reviewDetail={reviewDetail}
+                onRefreshQueue={handleRefreshQueue}
+                onOpenReview={handleOpenReview}
+                isLoadingQueue={isLoadingQueue}
+                thesisKnowledgeGraph={thesisKnowledgeGraph}
+                isLoadingThesisKnowledgeGraph={isLoadingThesisKnowledgeGraph}
+                onCloseThesisKnowledgeGraph={() => setThesisKnowledgeGraph(null)}
+              />
+            )}
 
-          {activePage === 'coordinator' && can('reports:view') && (
-            <CoordinatorPage
-              supervisorDashboard={supervisorDashboard}
-              dashboardSupervisorId={dashboardSupervisorId}
-              dashboardMode={session.user.role === 'supervisor' ? 'self' : 'lookup'}
-              setDashboardSupervisorId={setDashboardSupervisorId}
-              isLoadingDashboard={isLoadingDashboard}
-              onLoadDashboard={handleLoadDashboard}
-            />
-          )}
-          {activePage === 'menu-management' && can('settings:manage') && (
-            <MenuManagementPage items={allNavigationItems} isLoading={isLoadingNavigation} onSave={handleSaveNavigation} onRefresh={handleLoadAllNavigation} />
-          )}
+            {activePage === 'coordinator' && can('reports:view') && (
+              <CoordinatorPage
+                supervisorDashboard={supervisorDashboard}
+                dashboardSupervisorId={dashboardSupervisorId}
+                dashboardMode={session.user.role === 'supervisor' ? 'self' : 'lookup'}
+                setDashboardSupervisorId={setDashboardSupervisorId}
+                isLoadingDashboard={isLoadingDashboard}
+                onLoadDashboard={handleLoadDashboard}
+              />
+            )}
+            {activePage === 'menu-management' && can('settings:manage') && (
+              <MenuManagementPage items={allNavigationItems} isLoading={isLoadingNavigation} onSave={handleSaveNavigation} onRefresh={handleLoadAllNavigation} />
+            )}
+          </Suspense>
         </div>
         <AppFooter />
         {markdownPreview && (
@@ -1057,7 +1064,7 @@ function App() {
                   title={`Original PDF: ${markdownPreview.title}`}
                 />
               ) : (
-                <article className="markdown-preview"><MarkdownDocument content={markdownPreview.content} /></article>
+                <article className="markdown-preview"><Suspense fallback={<p>Loading…</p>}><MarkdownDocument content={markdownPreview.content} /></Suspense></article>
               )}
             </div>
           </div>

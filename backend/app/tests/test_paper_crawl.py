@@ -14,7 +14,7 @@ from app.services.ai_settings import RuntimeAIConfig
 from app.services.references.crawler_sources import _openalex_abstract
 from app.services.second_brain.paper_crawl import jobs, planner, screener
 from app.services.second_brain.paper_crawl.jobs import CrawlJobBusy, create_job, execute_job, get_job
-from app.services.second_brain.paper_crawl.search import merge_candidates, to_candidate_row
+from app.services.second_brain.paper_crawl.search import drop_excluded, merge_candidates, to_candidate_row
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "postgresql://root@localhost:5432/verilearn_test")
 READY = RuntimeAIConfig(provider="claude_cli", model="m", enabled=True)
@@ -137,6 +137,22 @@ def test_a_doi_landing_page_is_not_a_downloadable_copy() -> None:
     assert row["copy_kind"] == "preprint"
 
 
+def test_exclude_terms_drop_only_whole_word_title_matches() -> None:
+    papers = [_paper("Transformer networks for power grid stability"), _paper("Transformers for citation checking"),
+              _paper("Gridlock in peer review")]
+    kept, dropped = drop_excluded(papers, ["power grid", "grid"])
+    assert [paper["title"] for paper in kept] == ["Transformers for citation checking", "Gridlock in peer review"]
+    assert dropped == 1
+    assert drop_excluded(papers, []) == (papers, 0)
+
+
+def test_planner_discards_unusable_exclude_terms(monkeypatch) -> None:
+    answer = {"queries": [{"query": "graph neural networks", "purpose": "core"}], "exclude_terms": ["a", "chemistry", " "]}
+    monkeypatch.setattr(planner, "run_provider_prompt", lambda *a, **k: json.dumps(answer))
+    plan, _ = planner.plan_queries("graph neural networks", [], READY)
+    assert plan.exclude_terms == ["chemistry"]
+
+
 def test_openalex_abstract_is_rebuilt_in_word_order() -> None:
     assert _openalex_abstract({"world": [1], "hello": [0], "again": [2]}) == "hello world again"
     assert _openalex_abstract(None) is None
@@ -150,7 +166,7 @@ def connection() -> Iterator:
     original = settings.database_url
     settings.database_url = TEST_DATABASE_URL
     for conn in get_connection():
-        conn.execute("TRUNCATE paper_crawl_jobs, audit_events, users RESTART IDENTITY CASCADE")
+        conn.execute("TRUNCATE paper_crawl_jobs, second_brain_staging, audit_events, users RESTART IDENTITY CASCADE")
         conn.commit()
         yield conn
     settings.database_url = original
@@ -213,3 +229,89 @@ def test_a_crashed_job_is_marked_failed(connection, monkeypatch) -> None:
     monkeypatch.setattr(jobs, "load_runtime_ai_config", lambda conn: DISABLED)
     asyncio.run(execute_job(job["id"]))
     assert get_job(connection, job["id"])["status"] == "failed"
+
+
+# --- phase 2: decisions and staging ----------------------------------------
+
+from app.services.second_brain.paper_crawl import stage  # noqa: E402
+from app.services.second_brain.paper_crawl.stage import (  # noqa: E402
+    CrawlStageError,
+    execute_staging,
+    queue_staging,
+    record_decisions,
+)
+from app.services.second_brain.staging import StagingError  # noqa: E402
+
+
+@pytest.fixture()
+def ready_job(connection, monkeypatch, tmp_path):
+    """A ready job with an open-access paper, a paywalled one and an unreachable one."""
+    monkeypatch.setattr(settings, "second_brain_staging_dir", tmp_path / "staging")
+    user = _user(connection)
+    job = create_job(connection, topic="graph neural networks", keywords=[], year_from=None, year_to=None, user_id=user)
+    connection.commit()
+
+    async def fake_search(queries, *, year_from, year_to):
+        return [
+            to_candidate_row({**_paper("Open paper on graph networks", "10.1/open"), "dedupe_key": "doi:10.1/open",
+                              "pdf_url": "https://arxiv.org/pdf/1.pdf"}),
+            to_candidate_row({**_paper("Paywalled paper on graph networks", "10.1/paid"), "dedupe_key": "doi:10.1/paid"}),
+            to_candidate_row({**_paper("Broken link paper on graphs", "10.1/broken"), "dedupe_key": "doi:10.1/broken",
+                              "pdf_url": "https://example.org/broken.pdf"}),
+        ]
+
+    monkeypatch.setattr(jobs, "search_topic", fake_search)
+    monkeypatch.setattr(jobs, "load_runtime_ai_config", lambda conn: DISABLED)
+    asyncio.run(execute_job(job["id"]))
+    by_doi = {c["doi"]: c["id"] for c in get_job(connection, job["id"])["candidates"]}
+    return {"job": job, "user": user, "ids": by_doi}
+
+
+def test_a_paywalled_paper_cannot_be_approved(connection, ready_job) -> None:
+    ids = ready_job["ids"]
+    counts = record_decisions(
+        connection, job_id=ready_job["job"]["id"], approve=[ids["10.1/open"], ids["10.1/paid"]], reject=[],
+        user_id=ready_job["user"],
+    )
+    assert counts == {"approved": 1, "rejected": 0, "skipped_no_oa": 1}
+    with pytest.raises(CrawlStageError):
+        record_decisions(connection, job_id=ready_job["job"]["id"], approve=[ids["10.1/open"]],
+                         reject=[ids["10.1/open"]], user_id=ready_job["user"])
+
+
+def test_nothing_is_staged_without_an_approval(connection, ready_job) -> None:
+    with pytest.raises(CrawlStageError):
+        queue_staging(connection, job_id=ready_job["job"]["id"], user_id=ready_job["user"])
+
+
+def test_approved_papers_are_staged_as_ai_crawl_and_failures_are_kept(connection, ready_job, monkeypatch) -> None:
+    ids = ready_job["ids"]
+    job_id = ready_job["job"]["id"]
+    record_decisions(connection, job_id=job_id, approve=[ids["10.1/open"], ids["10.1/broken"]], reject=[],
+                     user_id=ready_job["user"])
+    assert queue_staging(connection, job_id=job_id, user_id=ready_job["user"]) == 2
+    connection.commit()
+
+    async def fake_download(url: str) -> bytes:
+        if "broken" in url:
+            raise StagingError("The link returned a web page, not a PDF. Open it and download manually.")
+        return b"%PDF-1.4 fake paper"
+
+    checked: list[str] = []
+    monkeypatch.setattr(stage, "_download_pdf", fake_download)
+    monkeypatch.setattr(stage, "check_in_background", checked.append)
+    asyncio.run(execute_staging(job_id, ready_job["user"]))
+
+    done = get_job(connection, job_id)
+    assert done["status"] == "ready"
+    decisions = {c["doi"]: c for c in done["candidates"]}
+    assert decisions["10.1/open"]["decision"] == "staged"
+    assert decisions["10.1/broken"]["decision"] == "failed" and "web page" in decisions["10.1/broken"]["error"]
+    assert decisions["10.1/paid"]["decision"] == "pending"
+    row = connection.execute(
+        "SELECT source_kind, review_kind, crawl_candidate_id FROM second_brain_staging WHERE doi = '10.1/open'"
+    ).fetchone()
+    assert row == {"source_kind": "ai_crawl", "review_kind": "human_approval", "crawl_candidate_id": ids["10.1/open"]}
+    assert checked == [decisions["10.1/open"]["staging_id"]]
+    manifest = json.loads(next((settings.second_brain_staging_dir).glob("*.json")).read_text())
+    assert manifest["topic"] == "graph neural networks" and manifest["crawl_job_id"] == job_id

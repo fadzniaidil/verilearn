@@ -34,6 +34,15 @@ def _sources() -> list:
     ]
 
 
+def drop_excluded(candidates: list[dict], terms: list[str]) -> tuple[list[dict], int]:
+    """Remove candidates whose title contains an exclude term, as a whole word."""
+    if not terms:
+        return candidates, 0
+    pattern = re.compile(r"\b(" + "|".join(re.escape(term.lower()) for term in terms) + r")\b")
+    kept = [paper for paper in candidates if not pattern.search((paper.get("title") or "").lower())]
+    return kept, len(candidates) - len(kept)
+
+
 def dedupe_key(paper: dict) -> str | None:
     doi = (paper.get("doi") or "").strip()
     if doi:

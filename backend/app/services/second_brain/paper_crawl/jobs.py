@@ -19,7 +19,7 @@ from app.core.config import settings
 from app.services.ai_settings import load_runtime_ai_config
 from app.services.second_brain.paper_crawl.planner import plan_queries
 from app.services.second_brain.paper_crawl.screener import PROMPT_VERSION, screen_candidates
-from app.services.second_brain.paper_crawl.search import search_topic
+from app.services.second_brain.paper_crawl.search import drop_excluded, search_topic
 
 logger = logging.getLogger(__name__)
 
@@ -80,16 +80,17 @@ async def execute_job(job_id: str) -> None:
             plan, plan_status = await asyncio.to_thread(
                 plan_queries, job["topic"], params.get("keywords") or [], config, connection
             )
-            connection.execute(
-                "UPDATE paper_crawl_jobs SET query_plan_json = %s::jsonb WHERE id = %s",
-                (json.dumps({"status": plan_status, **plan.model_dump()}), job_id),
-            )
-            connection.commit()
             candidates = await search_topic(
                 [item.query for item in plan.queries],
                 year_from=params.get("year_from"),
                 year_to=params.get("year_to"),
             )
+            candidates, excluded_count = drop_excluded(candidates, plan.exclude_terms)
+            connection.execute(
+                "UPDATE paper_crawl_jobs SET query_plan_json = %s::jsonb WHERE id = %s",
+                (json.dumps({"status": plan_status, **plan.model_dump(), "excluded_count": excluded_count}), job_id),
+            )
+            connection.commit()
 
             _set_status(connection, job_id, "screening")
             screens, screening_status = await asyncio.to_thread(

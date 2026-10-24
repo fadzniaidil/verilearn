@@ -6,7 +6,7 @@ export type LedgerPaper = {
   title: string
   doi: string | null
   year: number | null
-  source: 'crawl' | 'manual_upload' | 'pre_existing'
+  source: 'crawl' | 'ai_crawl' | 'manual_upload' | 'pre_existing'
   review: 'human_approval' | 'human_upload' | 'not_recorded'
   reviewer_name: string | null
   status: 'staged' | 'import_failed' | 'imported' | 'rejected' | 'in_vault'
