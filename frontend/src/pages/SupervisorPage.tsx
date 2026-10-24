@@ -66,26 +66,13 @@ export function SupervisorPage(props: {
         }
       />
 
-      {/* Pick above, read below. Both lists are now tables carrying a search
-          box, a page-size control and five columns, and neither fits in the
-          narrow column they used to share. The queue leads because it is the
-          work waiting on this supervisor; assigned submissions is the wider
-          roster they browse. The open case's evidence fills the width beneath,
-          which is more room than the old 8/12 column gave it. */}
-      <div className="mb-5 flex flex-col gap-5">
+      <div className="mb-5">
         <ReviewQueueList
           items={props.reviewQueue}
           isLoading={props.isLoadingQueue}
           onRefresh={props.onRefreshQueue}
           onOpen={props.onOpenReview}
           openItemId={props.reviewDetail?.item.id ?? null}
-        />
-        <SupervisorSubmissionList
-          items={props.supervisorSubmissions}
-          isLoading={props.isLoadingSupervisorSubmissions}
-          onRefresh={props.onLoadSupervisorSubmissions}
-          onOpenEvidenceWorkspace={props.onOpenEvidenceWorkspace}
-          onOpenThesisKnowledgeGraph={props.onOpenThesisKnowledgeGraph}
         />
       </div>
 
@@ -121,18 +108,28 @@ export function SupervisorPage(props: {
         </div>
       </div>
 
-      {/* Analytics is reference, not the review flow: it sits after the work,
-          full width, instead of crowding the queue column. */}
       <div className="mt-8">
-        <SupervisorDashboardPanel
-          supervisorDashboard={props.supervisorDashboard}
-          dashboardSupervisorId={props.dashboardSupervisorId}
-          setDashboardSupervisorId={props.setDashboardSupervisorId}
-          isLoadingDashboard={props.isLoadingDashboard}
-          onLoadDashboard={props.onLoadDashboard}
-          mode={props.dashboardMode}
+        <SupervisorSubmissionList
+          items={props.supervisorSubmissions}
+          isLoading={props.isLoadingSupervisorSubmissions}
+          onRefresh={props.onLoadSupervisorSubmissions}
+          onOpenEvidenceWorkspace={props.onOpenEvidenceWorkspace}
+          onOpenThesisKnowledgeGraph={props.onOpenThesisKnowledgeGraph}
         />
       </div>
+      <details className="supervisor-analytics mt-8">
+        <summary>Supervisor insights <span>View decision patterns and workload</span></summary>
+        <div className="mt-4">
+          <SupervisorDashboardPanel
+            supervisorDashboard={props.supervisorDashboard}
+            dashboardSupervisorId={props.dashboardSupervisorId}
+            setDashboardSupervisorId={props.setDashboardSupervisorId}
+            isLoadingDashboard={props.isLoadingDashboard}
+            onLoadDashboard={props.onLoadDashboard}
+            mode={props.dashboardMode}
+          />
+        </div>
+      </details>
     </>
   )
 }
