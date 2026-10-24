@@ -42,6 +42,14 @@ def test_planner_degrades_on_a_malformed_answer(monkeypatch) -> None:
     assert len(plan.queries) == 1
 
 
+def test_planner_retries_once_after_a_truncated_answer(monkeypatch) -> None:
+    good = json.dumps({"queries": [{"query": "citation hallucination detection", "purpose": "core"}]})
+    answers = iter([good[:-1], good])
+    monkeypatch.setattr(planner, "run_provider_prompt", lambda *a, **k: next(answers))
+    plan, status = planner.plan_queries("hallucinated citations", [], READY)
+    assert status == "ai" and plan.queries[0].query == "citation hallucination detection"
+
+
 def test_planner_rejects_extra_fields_and_drops_duplicate_queries(monkeypatch) -> None:
     answer = {
         "queries": [

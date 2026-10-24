@@ -103,7 +103,9 @@ def store_response(
               cache_key, kind, provider, model, prompt_version, response_text
             )
             VALUES (%s, %s, %s, %s, %s, %s)
-            ON CONFLICT (cache_key) DO NOTHING
+            -- A row can only be overwritten after it failed its caller's
+            -- validation (see `run_provider_prompt`), so the fresh answer wins.
+            ON CONFLICT (cache_key) DO UPDATE SET response_text = EXCLUDED.response_text
             """,
             (key, kind, provider, model, prompt_version, response_text),
         )

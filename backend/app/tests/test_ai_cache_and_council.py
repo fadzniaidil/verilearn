@@ -165,6 +165,32 @@ def test_a_failure_is_never_remembered(connection, monkeypatch: pytest.MonkeyPat
     assert ai_cache.cache_statistics(connection)["entries"] == 0
 
 
+def test_a_malformed_answer_is_not_remembered_and_is_replaced(connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A truncated answer cached once would be served back for that input forever."""
+    import json as _json
+
+    answers = iter(['{"ok": true', '{"ok": true}'])
+    monkeypatch.setattr("app.services.ai_cli.run_structured_prompt", lambda *_a, **_k: next(answers))
+    call = dict(
+        provider="claude_cli",
+        model="claude-sonnet-5",
+        connection=connection,
+        kind="paper_crawl_query_plan",
+        prompt_version="v1",
+        validate=_json.loads,
+    )
+    with pytest.raises(ValueError):
+        run_provider_prompt("system", {"topic": "t"}, **call)
+    assert ai_cache.cache_statistics(connection)["entries"] == 0
+    assert run_provider_prompt("system", {"topic": "t"}, **call) == '{"ok": true}'
+
+    # A bad answer stored before validation existed is a miss, then overwritten.
+    connection.execute("UPDATE ai_response_cache SET response_text = '{\"ok\"'")
+    monkeypatch.setattr("app.services.ai_cli.run_structured_prompt", lambda *_a, **_k: '{"ok": false}')
+    assert run_provider_prompt("system", {"topic": "t"}, **call) == '{"ok": false}'
+    assert run_provider_prompt("system", {"topic": "t"}, **call) == '{"ok": false}'
+
+
 def test_without_a_connection_the_check_still_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     """Caching is an optimisation, never a precondition for checking a draft."""
     monkeypatch.setattr("app.services.ai_cli.run_structured_prompt", lambda *_a, **_k: "out")
