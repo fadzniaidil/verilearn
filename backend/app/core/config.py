@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     upload_dir: Path = Path("storage/uploads")
     max_upload_size_bytes: int = 50 * 1024 * 1024
     crawler_download_dir: Path = Path("storage/reference-crawler-downloads")
+    # Supervisor-approved PDFs waiting for the Second Brain vault's own
+    # `vault_manager.py` to import them. VERILEARN never writes into the vault.
+    second_brain_staging_dir: Path = Path("storage/second-brain-staging")
     second_brain_storage_dir: Path = Path("storage/second-brain")
     second_brain_paper_md_dir: Path = Path("second_brain_seed/paper_md")
     # Original PDFs behind the Markdown papers, mirrored by relative path. Blank
@@ -46,6 +49,12 @@ class Settings(BaseSettings):
     # means no vault is attached, and grounding reports itself unavailable rather
     # than silently returning no evidence.
     second_brain_vault_dir: str = ""
+    # Interpreter that runs the vault's own `vault_manager.py`. Blank means
+    # <SECOND_BRAIN_VAULT_DIR>/.venv/bin/python, where the vault keeps Docling.
+    second_brain_python: str = ""
+    # Docling converts a paper in minutes; a batch import gets an hour.
+    vault_import_timeout_seconds: float = 3600.0
+    vault_tool_timeout_seconds: float = 600.0
     # Minimum lexical overlap before a vault paragraph counts as evidence for a
     # claim. Without a floor, retrieval returned its top three paragraphs however
     # weak the match, so an off-domain corpus produced confident-looking
@@ -69,6 +78,13 @@ class Settings(BaseSettings):
     crossref_mailto: str | None = None
     crossref_timeout_seconds: float = 10.0
     openalex_base_url: str = "https://api.openalex.org"
+    semantic_scholar_base_url: str = "https://api.semanticscholar.org/graph/v1"
+    # Optional: Semantic Scholar works without a key on a shared, throttled pool.
+    semantic_scholar_api_key: str = ""
+    # Optional: CORE aggregates institutional repositories, where author-accepted
+    # manuscripts of paywalled articles often live. Free key from core.ac.uk.
+    core_api_key: str = ""
+    core_base_url: str = "https://api.core.ac.uk/v3"
     openalex_mailto: str | None = None
     arxiv_base_url: str = "https://export.arxiv.org/api/query"
     unpaywall_email: str = "agent@verilearn.org"

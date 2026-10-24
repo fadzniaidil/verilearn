@@ -36,6 +36,9 @@ from app.services.second_brain import get_thesis_knowledge_graph
 from app.services.versions import compare_submission_versions
 from app.services.review.evidence_packet import build_evidence_packet
 from app.services.verification_run import build_result, run_ai_verification
+from app.schemas.review import SecondBrainStagingDetail
+from app.services.second_brain.ai_check import check_in_background
+from app.services.second_brain.staging import StagingError, stage_reference_paper
 from app.services.second_brain.access import can_view_thesis_graph
 from app.core.config import settings
 from app.services.auto_verification import mark_queued, run_verification_in_background
@@ -283,6 +286,42 @@ async def post_ai_verification(
             status_code=404,
             detail="Submission with an uploaded current thesis version not found",
         ) from exc
+
+
+@router.post(
+    "/{submission_id}/references/{reference_id}/second-brain",
+    response_model=SecondBrainStagingDetail,
+)
+async def post_second_brain_staging(
+    submission_id: str,
+    reference_id: str,
+    background_tasks: BackgroundTasks,
+    current_user: AuthUser = Depends(get_current_user),
+    connection: Connection = Depends(get_connection),
+) -> SecondBrainStagingDetail:
+    """Stage a matched reference's open-access PDF for the Second Brain vault.
+
+    A supervisor's explicit approval is the only way in: the PDF and a manifest
+    go to the staging directory, and the vault's own tooling imports them.
+    """
+    if current_user.role not in {"supervisor", "admin"}:
+        raise HTTPException(status_code=403, detail="Only a supervisor can add papers to the Second Brain.")
+    _require_view(connection, current_user, submission_id)
+    try:
+        staged = await stage_reference_paper(
+            connection,
+            submission_id=submission_id,
+            reference_id=reference_id,
+            actor_user_id=current_user.id,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Crawl suggestion not found") from exc
+    except StagingError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    connection.commit()
+    if staged["ai_check_status"] == "pending":
+        background_tasks.add_task(check_in_background, staged["id"])
+    return SecondBrainStagingDetail(**staged)
 
 
 @router.post("/{submission_id}/analyze-claims", response_model=ClaimAnalysisRunDetail)

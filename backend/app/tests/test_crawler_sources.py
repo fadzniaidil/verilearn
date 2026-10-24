@@ -4,6 +4,9 @@ import pytest
 
 from app.services.references import crawler_sources
 from app.services.references.crawler_sources import (
+    OpenAlexCrawlerService,
+    SemanticScholarCrawlerService,
+    _paper_from_semantic_scholar,
     ArxivCrawlerService,
     GoogleScholarCrawlerService,
     IEEECrawlerService,
@@ -104,7 +107,11 @@ def test_submission_crawl_adds_keyed_sources_only_when_configured(monkeypatch: p
         monkeypatch.setattr(submission_crawler.settings, name, "")
     keyless = submission_crawler._active_sources()
     assert ArxivCrawlerService.search in keyless
-    assert len(keyless) == 3
+    assert SemanticScholarCrawlerService.search in keyless
+    assert len(keyless) == 4
+    # Existence checks must not be limited to open-access OpenAlex records.
+    openalex = next(source for source in keyless if getattr(source, "func", None) == OpenAlexCrawlerService.search)
+    assert openalex.keywords == {"open_access_only": False}
 
     monkeypatch.setattr(submission_crawler.settings, "springer_api_key", "k")
     assert SpringerCrawlerService.search in submission_crawler._active_sources()
@@ -166,3 +173,92 @@ def test_scholar_result_labels_researchgate_pdf_and_invents_no_year(monkeypatch:
     assert first["evidence_json"]["full_text_copy"]["kind"] == "author_uploaded"
     assert second["year"] is None
     assert second["evidence_json"]["full_text_copy"] is None
+
+
+def test_semantic_scholar_record_maps_doi_and_landing_page() -> None:
+    paper = _paper_from_semantic_scholar(
+        {
+            "paperId": "abc",
+            "title": "Attention Is All You Need",
+            "authors": [{"name": "Ashish Vaswani"}, {"name": ""}],
+            "year": 2017,
+            "venue": "NeurIPS",
+            "externalIds": {"DOI": "10.5555/3295222.3295349"},
+            "url": "https://www.semanticscholar.org/paper/abc",
+            "openAccessPdf": None,
+        }
+    )
+    assert paper["source_db"] == "Semantic Scholar"
+    assert paper["doi"] == "10.5555/3295222.3295349"
+    assert paper["authors"] == ["Ashish Vaswani"]
+    assert paper["pdf_url"] is None
+    assert paper["landing_page_url"] == "https://www.semanticscholar.org/paper/abc"
+
+
+def test_landing_page_citation_pdf_url_beats_pdf_anchors() -> None:
+    from app.services.references.crawler_sources import PdfLinkParser
+
+    parser = PdfLinkParser("https://journals.example.org/article/1")
+    parser.feed(
+        '<html><head><meta name="citation_pdf_url" content="/article/file?id=1&type=printable">'
+        '</head><body><a href="/supplement.pdf">Supplement</a></body></html>'
+    )
+    assert parser.citation_pdf_url == "/article/file?id=1&type=printable"
+    assert parser.links == ["/supplement.pdf"]
+
+
+def test_repost_with_a_contradicting_year_is_not_the_cited_work() -> None:
+    from app.services.references.submission_crawler import identity_check
+
+    reference = {"publication_year": 2017, "authors_text": "Vaswani, A., Shazeer, N., & Parmar, N. ("}
+    repost = {"year": 2025, "authors": ["Ashish Vaswani", "Noam Shazeer"]}
+    original = {"year": 2017, "authors": ["Ashish Vaswani"]}
+    rebuttal = {"year": 2017, "authors": ["Patrick Mineault"]}
+    assert identity_check(reference, repost) == {"year_match": False, "author_match": True}
+    assert identity_check(reference, original) == {"year_match": True, "author_match": True}
+    assert identity_check(reference, rebuttal)["author_match"] is False
+    # Missing metadata is "cannot tell", never a contradiction.
+    assert identity_check({"publication_year": None, "authors_text": None}, repost) == {
+        "year_match": None,
+        "author_match": None,
+    }
+
+
+def test_csl_record_from_doi_registry_maps_year_authors_and_url() -> None:
+    from app.services.references.crawler_sources import _paper_from_csl
+
+    paper = _paper_from_csl(
+        {
+            "title": "Attention Is All You Need",
+            "issued": {"date-parts": [[2017]]},
+            "author": [{"given": "Ashish", "family": "Vaswani"}, {"literal": "Org"}],
+            "URL": "https://arxiv.org/abs/1706.03762",
+            "type": "article",
+        },
+        "10.48550/arxiv.1706.03762",
+    )
+    assert paper["year"] == 2017
+    assert paper["authors"] == ["Ashish Vaswani"]
+    assert paper["pdf_url"] == "https://arxiv.org/abs/1706.03762"
+
+
+def test_cited_doi_must_agree_with_the_citation(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.references import submission_crawler
+
+    async def fake_resolve(doi: str) -> dict:
+        return {
+            "status": "resolved",
+            "doi": doi,
+            "paper": {"title": "A paper about something else", "year": 2017, "authors": ["Ashish Vaswani"]},
+        }
+
+    monkeypatch.setattr(submission_crawler.DoiRegistryService, "resolve", fake_resolve)
+    reference = {
+        "doi": "10.1/x",
+        "title": "Attention is all you need",
+        "publication_year": 2017,
+        "authors_text": "Vaswani, A., & Shazeer, N. (",
+    }
+    result = asyncio.run(submission_crawler._resolve_cited_doi(reference))
+    assert result["agrees"] is False
+    assert asyncio.run(submission_crawler._resolve_cited_doi({**reference, "doi": None})) is None

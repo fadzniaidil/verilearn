@@ -3,8 +3,8 @@ import type { Dispatch, SetStateAction } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
-import { submitReviewComment, submitRubricOverride } from '../api/review'
-import type { CheckCoverage, CouncilDeliberation, ReferenceCrawlRecommendation, ReviewComment } from '../api/review'
+import { stageForSecondBrain, submitReviewComment, submitRubricOverride } from '../api/review'
+import type { CheckCoverage, CouncilDeliberation, DoiResolution, ReferenceCrawlRecommendation, ReviewComment, SecondBrainStaging, VenueArticle, VenueCheck } from '../api/review'
 import type { ReferenceDetail } from '../api/submissions'
 import type { ExpertDecisionPayload, ReviewQueueDetail } from '../api/review'
 import type { DecisionFormState } from '../types'
@@ -134,10 +134,94 @@ function CheckCoverageBanner({ coverage }: { coverage: CheckCoverage | null }) {
   )
 }
 
+const STAGING_LABEL: Record<SecondBrainStaging['status'], string> = {
+  staged: 'Staged for the Second Brain - waiting for the vault import',
+  imported: 'In the Second Brain',
+  rejected: 'Rejected by the vault import',
+}
+
+/** Supervisor approval that hands a paper to the Second Brain vault.
+ *
+ * VERILEARN only stages the PDF and a manifest; the vault's own tooling
+ * imports and validates it. Offered only when a lawful open-access copy was
+ * found - a paywalled article goes through the library instead.
+ */
+function SecondBrainStagingControl({
+  submissionId,
+  recommendation,
+}: {
+  submissionId: string
+  recommendation: ReferenceCrawlRecommendation
+}) {
+  const [staged, setStaged] = useState<SecondBrainStaging | null>(recommendation.second_brain_staging)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  if (staged) {
+    const result = staged.import_result_json
+    return (
+      <div className="mt-2 text-xs">
+        <p className="mb-0 font-semibold text-[var(--text)]">
+          {STAGING_LABEL[staged.status]}
+          {staged.license ? <span className="font-normal text-[var(--text-3)]"> · {staged.license}</span> : null}
+        </p>
+        {result && result.status !== 'imported' && (
+          <p className="mb-0 mt-1 text-[var(--caution)]">
+            Vault import {result.status === 'failed' ? 'failed and will be retried' : 'rejected'}: {result.reason}
+          </p>
+        )}
+        {result?.status === 'imported' && (
+          <p className="mb-0 mt-1 text-[var(--text-3)]">
+            {result.reason}
+            {result.paper_note ? ` · ${result.paper_note}` : ''}
+            {result.validation_passed === false ? ' · vault validation reported problems' : ''}
+          </p>
+        )}
+      </div>
+    )
+  }
+  if (!recommendation.candidate_doi || !recommendation.candidate_full_text_url) {
+    return (
+      <p className="mb-0 mt-2 text-xs text-[var(--text-3)]">
+        No open-access copy found, so it cannot be added to the Second Brain from here. Obtain it through the library.
+      </p>
+    )
+  }
+  return (
+    <div className="mt-2">
+      <button
+        type="button"
+        className="btn btn-outline-dark btn-sm mb-0"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true)
+          setError(null)
+          try {
+            setStaged(await stageForSecondBrain(submissionId, recommendation.reference_id))
+          } catch (caught) {
+            setError(caught instanceof Error ? caught.message : 'Could not stage this paper.')
+          } finally {
+            setBusy(false)
+          }
+        }}
+      >
+        {busy ? 'Downloading…' : 'Add to Second Brain'}
+      </button>
+      <span className="ml-2 text-xs text-[var(--text-3)]">
+        {recommendation.candidate_license ? `Licence: ${recommendation.candidate_license}. ` : ''}
+        Downloads the open-access PDF for the vault to import.
+      </span>
+      {error && <p className="mb-0 mt-1 text-xs text-[var(--conflict)]" role="alert">{error}</p>}
+    </div>
+  )
+}
+
 function CrawlRecommendationSection({
+  submissionId,
   recommendations,
   references,
 }: {
+  submissionId: string
   recommendations: ReferenceCrawlRecommendation[]
   references: ReferenceDetail[]
 }) {
@@ -174,6 +258,7 @@ function CrawlRecommendationSection({
               </p>
               {submittedCitation && <p className="mb-2 text-xs leading-relaxed text-[var(--text-2)]">{submittedCitation}</p>}
               <PaperLookupLinks title={title} citation={submittedCitation} recommendation={recommendation} />
+              {recommendation.doi_resolution && <DoiResolutionNote resolution={recommendation.doi_resolution} />}
               <p className="mb-2 font-[family-name:var(--font-mono)] text-[0.625rem] uppercase tracking-[0.08em] text-[var(--text-3)]">
                 Public indexes · {recommendation.candidate_count_checked} records screened
                 {occurrences > 1 ? ` · found in ${occurrences} retained analysis records` : ''}
@@ -196,15 +281,26 @@ function CrawlRecommendationSection({
                       )}
                     </p>
                   )}
+                  <SecondBrainStagingControl submissionId={submissionId} recommendation={recommendation} />
                 </>
               ) : (
                 <>
                   <p className="mb-1 text-xs text-[var(--caution)]">No reliable public metadata match was found. Keep this source in supervisor review.</p>
                   {recommendation.best_candidate_title && recommendation.best_match_confidence !== null && (
                     <p className="mb-1 text-xs text-[var(--text-2)]">
-                      Closest result rejected: {recommendation.best_candidate_title} · {recommendation.best_candidate_source} · {Math.round(recommendation.best_match_confidence * 100)}% title similarity (72% required)
+                      Closest result rejected (not the cited work):{' '}
+                      {recommendation.best_candidate_url ? (
+                        <a href={recommendation.best_candidate_url} target="_blank" rel="noopener noreferrer">{recommendation.best_candidate_title}</a>
+                      ) : (
+                        recommendation.best_candidate_title
+                      )}{' '}
+                      · {recommendation.best_candidate_source} · {Math.round(recommendation.best_match_confidence * 100)}% title similarity (72% required)
+                      {recommendation.best_candidate_identity?.year_match === false &&
+                        ` · published ${recommendation.best_candidate_year ?? 'in another year'}, not the cited year`}
+                      {recommendation.best_candidate_identity?.author_match === false && ' · different first author'}
                     </p>
                   )}
+                  {recommendation.venue_check && <VenueCheckNote check={recommendation.venue_check} />}
                   <p className="mb-0 text-xs text-[var(--text-3)]">Next step: ask the student for the DOI or original source, then check the publisher, library catalogue, or journal table of contents.</p>
                 </>
               )}
@@ -575,6 +671,7 @@ export function ReviewDetailPanel(props: {
           ))}
         </div>
         <CrawlRecommendationSection
+          submissionId={detail.item.submission_id}
           recommendations={detail.crawl_recommendations}
           references={detail.parsed_document.references}
         />
@@ -843,7 +940,10 @@ function CouncilMarkdown({ content }: { content: string }) {
         p: ({ children }) => <p className="mb-3 text-[0.8125rem] leading-relaxed text-[var(--text)]">{children}</p>,
         ul: ({ children }) => <ul className="mb-3 list-disc space-y-1 pl-5 text-[0.8125rem] leading-relaxed text-[var(--text)]">{children}</ul>,
         ol: ({ children }) => <ol className="mb-3 list-decimal space-y-1 pl-5 text-[0.8125rem] leading-relaxed text-[var(--text)]">{children}</ol>,
-        a: ({ href, children }) => <a className="text-[var(--signal)] underline" href={href}>{children}</a>,
+        // A link inside the draft must not navigate the reviewer away from the review.
+        a: ({ href, children }) => (
+          <a className="text-[var(--signal)] underline" href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+        ),
       }}
     >
       {content}
@@ -930,11 +1030,119 @@ function CouncilSection({ deliberations }: { deliberations: CouncilDeliberation[
 }
 
 
+/** What the student's own DOI resolves to. A DOI registered nowhere, or one
+ * that resolves to a different paper, is stated plainly; it is evidence for
+ * the supervisor, not a verdict. */
+function DoiResolutionNote({ resolution }: { resolution: DoiResolution }) {
+  const doiLink = (
+    <a href={`https://doi.org/${resolution.doi}`} target="_blank" rel="noopener noreferrer">{resolution.doi}</a>
+  )
+  if (resolution.status === 'not_registered') {
+    return (
+      <p className="mb-1 text-xs text-[var(--caution)]">
+        Cited DOI {doiLink} is not registered with any DOI agency. Strong sign the DOI is wrong or invented.
+      </p>
+    )
+  }
+  if (resolution.status === 'lookup_failed') {
+    return <p className="mb-1 text-xs text-[var(--text-3)]">Cited DOI {doiLink} could not be checked (lookup failed).</p>
+  }
+  if (resolution.agrees) {
+    return (
+      <p className="mb-1 text-xs text-[var(--text-2)]">
+        Cited DOI {doiLink} resolves to this work ({resolution.registered_year ?? 'year unknown'}).
+      </p>
+    )
+  }
+  const reasons = [
+    (resolution.title_similarity ?? 0) < 0.72 ? 'a different title' : null,
+    resolution.year_match === false ? `year ${resolution.registered_year}` : null,
+    resolution.author_match === false ? 'a different first author' : null,
+  ].filter(Boolean)
+  return (
+    <p className="mb-1 text-xs text-[var(--caution)]">
+      Cited DOI {doiLink} belongs to a different record: "{resolution.registered_title}" ({reasons.join(', ')}).
+    </p>
+  )
+}
+
+function venueLabel(check: VenueCheck): string {
+  const issue = check.issue ? `(${check.issue})` : ''
+  return `${check.journal} ${check.volume}${issue}, pp. ${check.first_page}–${check.last_page}`
+}
+
+function VenueArticleLink({ article }: { article: VenueArticle }) {
+  const label = `${article.title}${article.page ? ` (pp. ${article.page})` : ''}`
+  return article.doi ? (
+    <a href={`https://doi.org/${article.doi}`} target="_blank" rel="noopener noreferrer">{label}</a>
+  ) : (
+    <>{label}</>
+  )
+}
+
+/** What the cited journal issue's table of contents says.
+ *
+ * Wording stays at "not found in the indexed issue" rather than "fabricated":
+ * Crossref coverage of an issue can be partial, and the decision is the
+ * supervisor's.
+ */
+function VenueCheckNote({ check }: { check: VenueCheck }) {
+  const where = venueLabel(check)
+  const listed = check.issue_articles ?? []
+  let tone = 'text-[var(--text-2)]'
+  let message: string
+  let articles: VenueArticle[] = []
+  switch (check.status) {
+    case 'found_in_issue':
+      message = `Issue check: an article with this title is listed in ${where}.`
+      articles = check.matched ? [check.matched] : []
+      break
+    case 'pages_occupied':
+      tone = 'text-[var(--caution)]'
+      message = `Issue check: in the indexed ${where}, the cited pages belong to a different article. Strong sign the reference is wrong or invented.`
+      articles = check.occupying_articles ?? []
+      break
+    case 'not_in_issue':
+      tone = 'text-[var(--caution)]'
+      message = `Issue check: ${where} is indexed (${check.issue_article_count ?? listed.length} items), and none of them matches this title.`
+      articles = listed
+      break
+    case 'issue_not_indexed':
+      message = `Issue check inconclusive: Crossref lists no research articles for ${where}, so the issue cannot be compared.`
+      break
+    case 'journal_not_found':
+      message = `Issue check inconclusive: no Crossref journal named "${check.journal}" was found. The journal title itself may be wrong.`
+      break
+    default:
+      message = 'Issue check could not run (lookup failed). Check the journal table of contents manually.'
+  }
+  return (
+    <div className="mb-1 text-xs">
+      <p className={`mb-1 ${tone}`}>{message}</p>
+      {articles.length > 0 && (
+        <details className="text-[var(--text-2)]">
+          <summary className="cursor-pointer">
+            {check.status === 'not_in_issue'
+              ? `Articles listed in this issue (${articles.length})`
+              : check.status === 'pages_occupied'
+                ? `Articles on the cited pages (${articles.length})`
+                : 'Show the listed article'}
+          </summary>
+          <ul className="mb-0 mt-1 list-disc pl-4">
+            {articles.map((article) => (
+              <li key={`${article.doi ?? ''}:${article.title}`}><VenueArticleLink article={article} /></li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  )
+}
+
 /** Ways to reach the cited paper itself, strongest first.
  *
- * A matched candidate opens directly. Without one, the supervisor gets the
- * rejected closest result to judge for themselves, and ready-made searches of
- * the exact title. Only the reference title leaves the app, and only when the
+ * A matched candidate opens directly. Without one, the supervisor gets
+ * ready-made searches of the exact title. Only the reference title leaves the app, and only when the
  * supervisor clicks: no thesis text is sent anywhere.
  */
 function PaperLookupLinks({
@@ -951,9 +1159,10 @@ function PaperLookupLinks({
   if (recommendation.status === 'candidate_found') {
     const paper = recommendation.candidate_full_text_url ?? recommendation.candidate_url
     if (paper) links.push({ label: 'View paper', href: paper, primary: true })
-  } else if (recommendation.best_candidate_url) {
-    links.push({ label: 'View closest result', href: recommendation.best_candidate_url })
   }
+  // A rejected closest result is deliberately not linked here: it sat beside
+  // "View paper"-style links and read as the cited work. It stays reachable
+  // from the "Closest result rejected" line, labelled as rejected.
   links.push(
     { label: 'Search Google Scholar', href: `https://scholar.google.com/scholar?q=${quoted}` },
     { label: 'Search Crossref', href: `https://search.crossref.org/search/works?q=${encodeURIComponent(citation ?? title)}&from_ui=yes` },
