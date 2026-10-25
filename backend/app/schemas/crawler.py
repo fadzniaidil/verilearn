@@ -14,6 +14,7 @@ class CrawlerSearchRequest(BaseModel):
             "OpenAlex",
             "Scopus",
             "IEEE Xplorer",
+            "Springer Nature",
             "Google Scholar",
         ]
     )

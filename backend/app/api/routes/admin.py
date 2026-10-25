@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from psycopg import Connection
 
 from app.db.connection import get_connection
@@ -11,26 +11,17 @@ from app.schemas.admin import (
     AIProviderTestResult,
     StudentSupervisorAssignmentCreate,
     StudentSupervisorAssignmentDetail,
-)
-from app.schemas.research_library import (
-    ResearchLibraryCandidateList,
-    ResearchLibraryIngestRequest,
-    ResearchLibraryPaper,
-    ResearchLibraryPaperList,
-    ResearchLibraryContentVersion,
+    StudentSupervisorAssignmentList,
+    StudentSupervisorAssignmentUpdate,
 )
 from app.services.admin import (
+    AssignmentRuleError,
+    MainSupervisorConflictError,
     assign_student_to_supervisor,
+    list_assignments_for_student,
+    update_assignment,
 )
 from app.services.ai_settings import get_ai_settings, test_ai_connection, update_ai_settings
-from app.services.second_brain import (
-    ingest_crawler_paper,
-    get_library_paper,
-    list_ingestion_candidates,
-    list_library_papers,
-    get_content_markdown,
-    ingest_research_paper_content,
-)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -88,10 +79,17 @@ def _validate_mutation_origin(request: Request) -> None:
 )
 async def post_student_supervisor_assignment(
     payload: StudentSupervisorAssignmentCreate,
+    current_user: AuthUser = Depends(get_current_user),
     connection: Connection = Depends(get_connection),
 ) -> StudentSupervisorAssignmentDetail:
+    # Assignment decides who may read a student's thesis, so it is the hinge every
+    # other access rule turns on. The other admin routes were already guarded;
+    # this one was not.
+    _require_admin(current_user)
     try:
         return assign_student_to_supervisor(connection, payload)
+    except MainSupervisorConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(
             status_code=404,
@@ -99,83 +97,56 @@ async def post_student_supervisor_assignment(
         ) from exc
 
 
-@router.get("/research-library/candidates", response_model=ResearchLibraryCandidateList)
-async def get_research_library_candidates(
-    current_user: AuthUser = Depends(get_current_user),
-    connection: Connection = Depends(get_connection),
-) -> ResearchLibraryCandidateList:
-    _require_admin(current_user)
-    return list_ingestion_candidates(connection)
-
-
-@router.get("/research-library/papers", response_model=ResearchLibraryPaperList)
-async def get_research_library_papers(
-    current_user: AuthUser = Depends(get_current_user),
-    connection: Connection = Depends(get_connection),
-) -> ResearchLibraryPaperList:
-    _require_admin(current_user)
-    return list_library_papers(connection)
-
-
-@router.post("/research-library/ingest", response_model=ResearchLibraryPaper)
-async def post_research_library_ingestion(
-    payload: ResearchLibraryIngestRequest,
-    request: Request,
-    current_user: AuthUser = Depends(get_current_user),
-    connection: Connection = Depends(get_connection),
-) -> ResearchLibraryPaper:
-    _require_admin(current_user)
-    _validate_mutation_origin(request)
-    try:
-        paper = ingest_crawler_paper(connection, payload.crawler_paper_id, current_user.id)
-        if paper.latest_content is None:
-            try:
-                ingest_research_paper_content(connection, paper.id, current_user.id)
-            except ValueError:
-                pass
-        return get_library_paper(connection, paper.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Crawler paper not found") from exc
-
-
-@router.post(
-    "/research-library/papers/{paper_id}/content",
-    response_model=ResearchLibraryContentVersion,
-    status_code=status.HTTP_201_CREATED,
+@router.get(
+    "/student-supervisor-assignments",
+    response_model=StudentSupervisorAssignmentList,
 )
-async def post_research_library_content_ingestion(
-    paper_id: str,
+async def get_student_supervisor_assignments(
+    student_username: str,
+    current_user: AuthUser = Depends(get_current_user),
+    connection: Connection = Depends(get_connection),
+) -> StudentSupervisorAssignmentList:
+    """Every assignment a student carries, retired ones included.
+
+    Scoped to one student rather than listing all assignments: this is the
+    administrative view of who is answerable for one person's work, not a roster
+    of the whole cohort.
+    """
+    _require_admin(current_user)
+    try:
+        return list_assignments_for_student(connection, student_username=student_username)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Student user not found") from exc
+
+
+@router.patch(
+    "/student-supervisor-assignments/{assignment_id}",
+    response_model=StudentSupervisorAssignmentDetail,
+)
+async def patch_student_supervisor_assignment(
+    assignment_id: str,
+    payload: StudentSupervisorAssignmentUpdate,
     request: Request,
     current_user: AuthUser = Depends(get_current_user),
     connection: Connection = Depends(get_connection),
-) -> ResearchLibraryContentVersion:
+) -> StudentSupervisorAssignmentDetail:
+    """Promote, demote, retire, or restore one assignment.
+
+    Promoting a co-supervisor to main demotes the sitting main in the same
+    transaction - that is the supported way to move academic authority, and it is
+    why demoting the main on its own is refused. Retiring an assignment never
+    deletes it: decisions already recorded point back through it.
+    """
     _require_admin(current_user)
     _validate_mutation_origin(request)
     try:
-        return ingest_research_paper_content(connection, paper_id, current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Research library paper not found") from exc
-    except ValueError as exc:
+        return update_assignment(
+            connection,
+            assignment_id,
+            payload,
+            actor_user_id=current_user.id,
+        )
+    except AssignmentRuleError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-
-@router.get("/research-library/papers/{paper_id}/content/{artifact_id}/markdown")
-async def get_research_library_content_markdown(
-    paper_id: str,
-    artifact_id: str,
-    current_user: AuthUser = Depends(get_current_user),
-    connection: Connection = Depends(get_connection),
-) -> Response:
-    _require_admin(current_user)
-    try:
-        content = get_content_markdown(connection, paper_id, artifact_id)
-    except (KeyError, ValueError) as exc:
-        raise HTTPException(status_code=404, detail="Paper Markdown artifact not found") from exc
-    return Response(
-        content=content,
-        media_type="text/markdown",
-        headers={
-            "Content-Disposition": f'attachment; filename="paper-{artifact_id}.md"',
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Assignment not found") from exc

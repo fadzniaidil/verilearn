@@ -27,13 +27,7 @@ npm run lint
 The application shell reports `checking`, `connected`, or `offline` from
 `GET /api/health`, so backend connectivity is visible rather than assumed.
 
-## Docker
+## Backend connection
 
-From the repository root:
-
-```bash
-docker compose up --build
-```
-
-The development container retains Vite hot reload and connects to the backend through the
-Compose network.
+`npm run dev` proxies `/api` to `http://localhost:8000`. Set `VITE_API_PROXY_TARGET` if the
+backend runs elsewhere.

@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VeriLearn AI — NALI 2026</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<style>
+/* === TOKENS === */
+:root{
+  --bg:#fbfbfd; --ink:#1d1d1f; --muted:#6e6e73; --card:#ffffff;
+  --blue:#0071e3; --green:#28a745; --amber:#f5a623; --red:#e5484d;
+  --dark:#000; --dark-ink:#f5f5f7;
+  --sans:"Hanken Grotesk",sans-serif; --serif:"Instrument Serif",serif;
+  --pad:clamp(1.25rem,5vw,6rem);
+  --h1:clamp(2.4rem,7vw,6.5rem); --h2:clamp(1.8rem,4.6vw,4.2rem);
+  --h3:clamp(1rem,1.6vw,1.45rem); --body:clamp(.9rem,1.35vw,1.25rem); --small:clamp(.7rem,.95vw,.9rem);
+}
+/* === VIEWPORT BASE === */
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow-x:hidden}
+html{scroll-snap-type:y mandatory;scroll-behavior:smooth}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+.slide{height:100vh;height:100dvh;width:100%;overflow:hidden;scroll-snap-align:start;position:relative;
+  display:flex;flex-direction:column;justify-content:center;padding:var(--pad)}
+.slide.dark{background:var(--dark);color:var(--dark-ink)}
+.slide.dark .muted{color:#a1a1a6}
+.wrap{max-width:1200px;width:100%;margin:0 auto;max-height:100%}
+.center{text-align:center}
+.eyebrow{font-size:var(--small);font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--blue);margin-bottom:clamp(.6rem,1.4vh,1.2rem)}
+h1{font-size:var(--h1);font-weight:800;letter-spacing:-.035em;line-height:1}
+h2{font-size:var(--h2);font-weight:700;letter-spacing:-.03em;line-height:1.05}
+h3{font-size:var(--h3);font-weight:700;letter-spacing:-.01em}
+p,li{font-size:var(--body);line-height:1.5}
+.muted{color:var(--muted)}
+.serif{font-family:var(--serif);font-weight:400;font-style:italic;letter-spacing:-.01em}
+.lead{font-size:clamp(1.05rem,2vw,1.8rem);line-height:1.35;max-width:32ch;margin-top:clamp(.8rem,2vh,1.6rem)}
+.center .lead{margin-inline:auto}
+.grad{background:linear-gradient(90deg,#0071e3,#7a3cff 50%,#e5484d);-webkit-background-clip:text;background-clip:text;color:transparent}
+
+/* === GRIDS & CARDS === */
+.grid{display:grid;gap:clamp(.6rem,1.6vw,1.4rem);margin-top:clamp(1rem,3.5vh,2.6rem)}
+.g2{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:repeat(3,1fr)}.g4{grid-template-columns:repeat(4,1fr)}.g5{grid-template-columns:repeat(5,1fr)}
+.card{background:var(--card);border-radius:clamp(14px,1.6vw,26px);padding:clamp(.9rem,2vw,1.8rem);
+  box-shadow:0 1px 2px rgba(0,0,0,.04),0 8px 30px rgba(0,0,0,.05)}
+.dark .card{background:#1c1c1e;box-shadow:none}
+.card p{margin-top:.4rem;color:var(--muted);font-size:clamp(.8rem,1.1vw,1.05rem)}
+.dark .card p{color:#a1a1a6}
+.num{font-size:clamp(.75rem,1vw,.95rem);font-weight:700;color:var(--blue);margin-bottom:.4rem}
+
+/* === STATS === */
+.stat{font-size:clamp(2.6rem,7vw,6rem);font-weight:800;letter-spacing:-.04em;line-height:1}
+.stat small{font-size:.45em;font-weight:700}
+
+/* === CYCLE === */
+.cycle{display:grid;grid-template-columns:repeat(6,1fr);gap:clamp(.4rem,1vw,.9rem);margin-top:clamp(1rem,4vh,3rem)}
+.step{border-top:3px solid var(--blue);padding-top:clamp(.5rem,1.4vh,1rem)}
+.step b{display:block;font-size:clamp(1.4rem,2.6vw,2.4rem);font-weight:800;color:var(--blue)}
+.step h3{font-size:clamp(.85rem,1.25vw,1.15rem);margin:.2rem 0}
+.step p{font-size:clamp(.72rem,.95vw,.92rem);color:#a1a1a6;line-height:1.4}
+
+/* === TRAFFIC LIGHT === */
+.light{display:flex;align-items:center;gap:clamp(.8rem,1.6vw,1.4rem)}
+.dot{flex:none;width:clamp(36px,4.5vw,64px);aspect-ratio:1;border-radius:50%}
+.dot.g{background:var(--green);box-shadow:0 0 40px rgba(40,167,69,.45)}
+.dot.a{background:var(--amber);box-shadow:0 0 40px rgba(245,166,35,.45)}
+.dot.r{background:var(--red);box-shadow:0 0 40px rgba(229,72,77,.45)}
+
+/* === BARS (escalations) === */
+.bars{display:flex;align-items:flex-end;gap:clamp(1rem,4vw,4rem);height:min(38vh,320px);margin-top:clamp(1rem,3vh,2rem)}
+.bar{width:clamp(70px,10vw,140px);border-radius:16px 16px 6px 6px;display:flex;align-items:flex-start;justify-content:center;
+  color:#fff;font-weight:800;font-size:clamp(1.2rem,2.4vw,2.2rem);padding-top:.6rem}
+.bar-l{font-size:var(--small);color:#a1a1a6;text-align:center;margin-top:.5rem}
+
+/* === LIST === */
+.list{list-style:none;margin-top:clamp(1rem,3vh,2rem);display:grid;gap:clamp(.5rem,1.4vh,1rem)}
+.list li{padding-left:1.6em;position:relative}
+.list li::before{content:"";position:absolute;left:0;top:.55em;width:.6em;height:.6em;border-radius:50%;background:var(--blue)}
+
+/* === REVEAL ANIMATION === */
+.reveal{opacity:0;transform:translateY(28px);transition:opacity .8s cubic-bezier(.2,.7,.2,1),transform .8s cubic-bezier(.2,.7,.2,1)}
+.slide.visible .reveal{opacity:1;transform:none}
+.slide.visible .reveal:nth-child(2){transition-delay:.1s}.slide.visible .reveal:nth-child(3){transition-delay:.2s}
+.slide.visible .reveal:nth-child(4){transition-delay:.3s}.slide.visible .reveal:nth-child(5){transition-delay:.4s}
+.slide.visible .reveal:nth-child(6){transition-delay:.5s}
+
+/* === NAV === */
+.nav{position:fixed;right:clamp(.6rem,1.4vw,1.4rem);top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:8px;z-index:9}
+.nav button{width:7px;height:7px;border-radius:50%;border:0;background:rgba(128,128,128,.4);cursor:pointer;transition:.3s}
+.nav button.on{background:var(--blue);height:22px;border-radius:4px}
+.progress{position:fixed;top:0;left:0;height:3px;background:var(--blue);z-index:9;transition:width .4s}
+
+/* === RESPONSIVE === */
+@media (max-width:900px){.g4,.g3,.g5{grid-template-columns:repeat(2,1fr)}.cycle{grid-template-columns:repeat(3,1fr)}}
+@media (max-width:560px){.g2,.g3,.g4,.g5{grid-template-columns:1fr}.cycle{grid-template-columns:repeat(2,1fr)}.card p,.step p{display:none}}
+@media (max-height:700px){:root{--h1:clamp(2rem,6vw,4.6rem);--h2:clamp(1.5rem,4vw,3rem)}.card p{font-size:.8rem}}
+@media (max-height:600px){.step p{display:none}.grid{margin-top:.8rem}}
+@media (max-height:500px){.card p,.lead{display:none}}
+@media (prefers-reduced-motion:reduce){.reveal{transition:none;opacity:1;transform:none}html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<nav class="nav" id="nav" aria-label="Slides"></nav>
+
+<!-- === 1. TITLE === -->
+<section class="slide dark">
+  <div class="wrap center">
+    <p class="eyebrow reveal">NALI 2026 · Human–AI Learning Innovation</p>
+    <h1 class="reveal">VeriLearn <span class="grad">AI</span></h1>
+    <p class="lead reveal muted">Verification and <span class="serif">reflective learning</span> for trustworthy academic writing.</p>
+    <p class="reveal muted" style="margin-top:clamp(1.4rem,5vh,3.5rem);font-size:var(--small)">Mohamad Fadzni Aidil Bin Mohd Rusyidi · Siti Nur Khadijah Aishah binti Ibrahim<br>Malaysia-Japan International Institute of Technology, Universiti Teknologi Malaysia</p>
+  </div>
+</section>
+
+<!-- === 2. PROBLEM === -->
+<section class="slide">
+  <div class="wrap">
+    <p class="eyebrow reveal">The problem</p>
+    <h2 class="reveal">AI writes fluently.<br><span class="muted">It doesn't always cite truthfully.</span></h2>
+    <div class="grid g3">
+      <div class="card reveal"><h3>Fabricated citations</h3><p>References that look real but don't exist.</p></div>
+      <div class="card reveal"><h3>Weak sources</h3><p>Low-authority or unsuitable evidence for the discipline.</p></div>
+      <div class="card reveal"><h3>Unsupported claims</h3><p>Statements the cited source never actually makes.</p></div>
+    </div>
+    <p class="reveal muted" style="margin-top:clamp(1rem,3vh,2rem);max-width:60ch">The real loss isn't one wrong reference. It's the missed chance to build source judgement, integrity, and independent reasoning.</p>
+  </div>
+</section>
+
+<!-- === 3. IDEA === -->
+<section class="slide dark">
+  <div class="wrap center">
+    <p class="eyebrow reveal">The idea</p>
+    <h2 class="reveal">AI is the <span class="serif grad">risk scout</span>.<br>Humans are the judges.</h2>
+    <p class="lead reveal muted">Every alert becomes a prompt for verification, revision, and reflection — not a verdict.</p>
+  </div>
+</section>
+
+<!-- === 4. OBJECTIVES === -->
+<section class="slide">
+  <div class="wrap">
+    <p class="eyebrow reveal">Objectives</p>
+    <h2 class="reveal">Four things we set out to do.</h2>
+    <div class="grid g4">
+      <div class="card reveal"><div class="num">01</div><h3>Detect</h3><p>Risky AI-generated claims, citations, and sources before final submission.</p></div>
+      <div class="card reveal"><div class="num">02</div><h3>Strengthen</h3><p>Students' ability to verify existence, reliability, and claim–evidence alignment.</p></div>
+      <div class="card reveal"><div class="num">03</div><h3>Route</h3><p>Low, medium, and high risk to the right level of guidance or supervisor review.</p></div>
+      <div class="card reveal"><div class="num">04</div><h3>Improve</h3><p>Evidence quality, rubric performance, reflection, and responsible AI use.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- === 5. SIX-STAGE CYCLE === -->
+<section class="slide dark">
+  <div class="wrap">
+    <p class="eyebrow reveal">How it works</p>
+    <h2 class="reveal">A six-stage learning cycle.</h2>
+    <div class="cycle reveal">
+      <div class="step"><b>1</b><h3>Submission</h3><p>Upload draft, attach sources, AI-use checklist.</p></div>
+      <div class="step"><b>2</b><h3>AI verification</h3><p>Citation patterns, evidence risks, feedback prompts.</p></div>
+      <div class="step"><b>3</b><h3>Reference check</h3><p>Existence, DOI/database match, reliability.</p></div>
+      <div class="step"><b>4</b><h3>Risk routing</h3><p>Low, medium, or high — matched to action.</p></div>
+      <div class="step"><b>5</b><h3>Supervisor review</h3><p>Only flagged critical cases. Expert judgement.</p></div>
+      <div class="step"><b>6</b><h3>Reflection</h3><p>Revise, explain what changed, resubmit.</p></div>
+    </div>
+    <p class="reveal muted" style="margin-top:clamp(1rem,3vh,2rem)">Stage 6 loops back to stage 1. A revision is a new version, never an overwrite.</p>
+  </div>
+</section>
+
+<!-- === 6. FOUR QUESTIONS (Creativity) === -->
+<section class="slide">
+  <div class="wrap">
+    <p class="eyebrow reveal">Creativity</p>
+    <h2 class="reveal">Integrity advice, as <span class="serif">four questions</span>.</h2>
+    <div class="grid g2">
+      <div class="card reveal"><div class="num">Q1</div><h3>Is the citation real?</h3></div>
+      <div class="card reveal"><div class="num">Q2</div><h3>Is the claim supported by the cited evidence?</h3></div>
+      <div class="card reveal"><div class="num">Q3</div><h3>Is the source reliable?</h3></div>
+      <div class="card reveal"><div class="num">Q4</div><h3>What must be revised?</h3></div>
+    </div>
+  </div>
+</section>
+
+<!-- === 7. TRAFFIC LIGHT === -->
+<section class="slide dark">
+  <div class="wrap">
+    <p class="eyebrow reveal">Risk routing</p>
+    <h2 class="reveal">Technical risk, turned into a learning action.</h2>
+    <div class="grid g3">
+      <div class="card reveal light"><span class="dot g"></span><div><h3>Low risk</h3><p>Student-led revision.</p></div></div>
+      <div class="card reveal light"><span class="dot a"></span><div><h3>Medium risk</h3><p>Guided verification.</p></div></div>
+      <div class="card reveal light"><span class="dot r"></span><div><h3>High risk</h3><p>Supervisor judgement.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- === 8. NOVELTY / INNOVATION === -->
+<section class="slide">
+  <div class="wrap">
+    <p class="eyebrow reveal">Novelty &amp; innovativeness</p>
+    <h2 class="reveal">Not a detector. Not a proofreader.</h2>
+    <p class="reveal muted" style="margin-top:1rem;max-width:62ch">Five practices that are usually fragmented, integrated into one auditable loop — moving teaching from post-submission correction to pre-submission learning.</p>
+    <div class="grid g5">
+      <div class="card reveal"><div class="num">1</div><h3>AI-use disclosure</h3></div>
+      <div class="card reveal"><div class="num">2</div><h3>AI evidence screening</h3></div>
+      <div class="card reveal"><div class="num">3</div><h3>Reference checks</h3></div>
+      <div class="card reveal"><div class="num">4</div><h3>Risk-based escalation</h3></div>
+      <div class="card reveal"><div class="num">5</div><h3>Rubric-linked reflection</h3></div>
+    </div>
+  </div>
+</section>
+
+<!-- === 9. PILOT === -->
+<section class="slide dark">
+  <div class="wrap center">
+    <p class="eyebrow reveal">The pilot</p>
+    <h2 class="reveal"><span class="grad">25</span> final-year students.<br>Two cycles. One rubric.</h2>
+    <p class="lead reveal muted">FYP2 course, pre/post classroom implementation. Same decision criteria in both cycles for comparability.</p>
+  </div>
+</section>
+
+<!-- === 10. RESULTS === -->
+<section class="slide">
+  <div class="wrap">
+    <p class="eyebrow reveal">Key findings</p>
+    <h2 class="reveal">Safer evidence. Stronger judgement.</h2>
+    <div class="grid g4">
+      <div class="card reveal"><div class="stat" style="color:var(--red)">−81<small>%</small></div><h3>Fake citations</h3><p>Students checked items existed before submitting.</p></div>
+      <div class="card reveal"><div class="stat" style="color:var(--amber)">−77<small>%</small></div><h3>Weak sources</h3><p>Better judgement of authority and suitability.</p></div>
+      <div class="card reveal"><div class="stat" style="color:var(--blue)">+45<small>%</small></div><h3>Verification rubric</h3><p>Claim–source alignment and documentation improved.</p></div>
+      <div class="card reveal"><div class="stat" style="color:var(--green)">+81<small>%</small></div><h3>Reflection</h3><p>2.6 ± 0.9 → 4.7 ± 0.8 submissions.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- === 11. ESCALATIONS === -->
+<section class="slide dark">
+  <div class="wrap">
+    <p class="eyebrow reveal">Supervisor attention</p>
+    <h2 class="reveal">High-risk escalations fell <span class="grad">84%</span>.</h2>
+    <div class="bars reveal">
+      <div><div class="bar" style="height:min(34vh,290px);background:var(--red)">13</div><div class="bar-l">Cycle 1 · 52%</div></div>
+      <div><div class="bar" style="height:min(5.2vh,45px);background:var(--green);padding-top:.2rem">2</div><div class="bar-l">Cycle 2 · 8%</div></div>
+    </div>
+    <p class="reveal muted" style="margin-top:clamp(.8rem,2vh,1.4rem);font-size:var(--small)">Expert attention became more targeted. Actual time saved was not measured — that's future work.</p>
+  </div>
+</section>
+
+<!-- === 12. IMPACT & APPLICABILITY === -->
+<section class="slide">
+  <div class="wrap">
+    <p class="eyebrow reveal">Impact &amp; applicability</p>
+    <h2 class="reveal">Modular. Auditable. Provider-agnostic.</h2>
+    <div class="grid g4">
+      <div class="card reveal"><h3>Students</h3><p>Source, AI, and integrity literacy with reflective judgement.</p></div>
+      <div class="card reveal"><h3>Supervisors</h3><p>Review only the cases where expertise matters most.</p></div>
+      <div class="card reveal"><h3>Institution</h3><p>Scalable QA for responsible AI — no LMS replacement needed.</p></div>
+      <div class="card reveal"><h3>Across disciplines</h3><p>FYP, postgrad, lit reviews, lab and design reports.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- === 13. CLASSROOM PRACTICE === -->
+<section class="slide dark">
+  <div class="wrap">
+    <p class="eyebrow reveal">For your classroom</p>
+    <h2 class="reveal">Five recommendations.</h2>
+    <ul class="list">
+      <li class="reveal">Start with a calibration activity: fake, weak, and credible citations, verified together.</li>
+      <li class="reveal">Require attached sources and AI-use disclosure — focus on evidence, not suspicion.</li>
+      <li class="reveal">Keep the human gate: AI flags; students and educators decide.</li>
+      <li class="reveal">Use discipline-specific thresholds, plus a short reflection on what changed.</li>
+      <li class="reveal">Track several indicators across cycles, not a single detection score.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- === 14. LIMITS & NEXT === -->
+<section class="slide">
+  <div class="wrap">
+    <p class="eyebrow reveal">Honest boundaries &amp; next steps</p>
+    <h2 class="reveal">Preliminary. Descriptive. Non-causal.</h2>
+    <div class="grid g2">
+      <div class="card reveal"><h3>Limits</h3><p>One class of 25, two cycles, no comparison group. Percentages are within-pilot relative changes, not effect sizes.</p></div>
+      <div class="card reveal"><h3>Next</h3><p>A reusable toolkit — checklist, rubric, risk rules, evidence log, supervisor dashboard, LMS integration — and a multi-course study of transfer, reliability, retention, and time saved.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- === 15. CLOSE === -->
+<section class="slide dark">
+  <div class="wrap center">
+    <h1 class="reveal">AI flags.<br><span class="grad">Humans decide.</span></h1>
+    <p class="lead reveal muted">Students learn to verify.</p>
+    <p class="reveal muted" style="margin-top:clamp(1.4rem,5vh,3rem);font-size:var(--small)">Thank you · snk.aishah@utm.my · With thanks to MJIIT and the FYP2 student participants</p>
+  </div>
+</section>
+
+<script>
+/* === NAVIGATION: observer reveal, dots, keyboard === */
+const slides=[...document.querySelectorAll('.slide')],nav=document.getElementById('nav'),bar=document.getElementById('progress');
+let cur=0;
+slides.forEach((s,i)=>{const b=document.createElement('button');b.setAttribute('aria-label','Slide '+(i+1));b.onclick=()=>go(i);nav.appendChild(b)});
+function go(i){i=Math.max(0,Math.min(slides.length-1,i));slides[i].scrollIntoView({behavior:'smooth'})}
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('visible');cur=slides.indexOf(e.target);
+  nav.querySelectorAll('button').forEach((b,j)=>b.classList.toggle('on',j===cur));bar.style.width=((cur+1)/slides.length*100)+'%'}}),{threshold:.55});
+slides.forEach(s=>io.observe(s));
+addEventListener('keydown',e=>{
+  if(['ArrowDown','ArrowRight','PageDown',' '].includes(e.key)){e.preventDefault();go(cur+1)}
+  if(['ArrowUp','ArrowLeft','PageUp'].includes(e.key)){e.preventDefault();go(cur-1)}
+  if(e.key==='Home')go(0); if(e.key==='End')go(slides.length-1);
+});
+</script>
+</body>
+</html>

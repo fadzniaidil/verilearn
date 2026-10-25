@@ -95,19 +95,35 @@ def get_evidence_workspace(
           rv.confidence AS verification_confidence,
           rv.matched_venue,
           COALESCE(rv.uncertainty_flags, '[]'::jsonb) AS uncertainty_flags,
+          ai.status AS plausibility_status,
           COUNT(DISTINCT c.id)::int AS linked_claim_count
         FROM document_references dr
         LEFT JOIN LATERAL (
+          -- The primary record is always Crossref. Taking "the latest row"
+          -- regardless of source let the AI assessment stand in for it, and
+          -- because both are written in one transaction with the same
+          -- created_at, which one a supervisor saw was arbitrary.
           SELECT status, confidence, matched_venue, uncertainty_flags
           FROM reference_verifications
-          WHERE reference_id = dr.id
-          ORDER BY created_at DESC
+          WHERE reference_id = dr.id AND source = 'crossref'
+          ORDER BY created_at DESC, id DESC
           LIMIT 1
         ) rv ON TRUE
+        LEFT JOIN LATERAL (
+          -- The fabrication check is reported alongside, not instead: a source
+          -- Crossref cannot confirm is not thereby fabricated, and the
+          -- supervisor needs both answers to tell those apart.
+          SELECT status
+          FROM reference_verifications
+          WHERE reference_id = dr.id AND source = 'ai_plausibility'
+          ORDER BY created_at DESC, id DESC
+          LIMIT 1
+        ) ai ON TRUE
         LEFT JOIN claim_evidence_results cer ON cer.reference_id = dr.id
         LEFT JOIN claims c ON c.id = cer.claim_id AND c.claim_analysis_run_id = %s
         WHERE dr.parsed_document_id = %s
-        GROUP BY dr.id, rv.status, rv.confidence, rv.matched_venue, rv.uncertainty_flags
+        GROUP BY dr.id, rv.status, rv.confidence, rv.matched_venue, rv.uncertainty_flags,
+                 ai.status
         ORDER BY dr.bibliography_index
         """,
         (run_id, context["parsed_document_id"]),

@@ -1,10 +1,21 @@
 import json
+import logging
 from dataclasses import dataclass
 from uuid import uuid4
 
 from psycopg import Connection
 
+from app.core.config import settings
 from app.schemas.analysis import ReferenceVerificationBatch, ReferenceVerificationDetail
+from app.services.ai_settings import RuntimeAIConfig, load_runtime_ai_config
+from app.services.claims.grounding import retrieve_ingested_evidence
+from app.services.references.ai_plausibility import (
+    PROMPT_VERSION as PLAUSIBILITY_PROMPT_VERSION,
+)
+from app.services.references.ai_plausibility import (
+    PlausibilityAssessment,
+    assess_reference_plausibility,
+)
 from app.services.references.crossref import (
     CrossrefClient,
     CrossrefLookup,
@@ -14,11 +25,15 @@ from app.services.references.crossref import (
     title_similarity,
 )
 
+logger = logging.getLogger("verilearn.reference_verification")
+
 
 @dataclass(frozen=True)
 class ReferenceVerificationResult:
     source: str
-    lookup: CrossrefLookup
+    # None for assessments that never perform a Crossref lookup, such as the
+    # AI plausibility pass.
+    lookup: CrossrefLookup | None
     status: str
     confidence: float
     explanation: str
@@ -30,7 +45,12 @@ def _new_id() -> str:
     return str(uuid4())
 
 
-def verify_references_for_submission(connection: Connection, submission_id: str) -> ReferenceVerificationBatch:
+def verify_references_for_submission(
+    connection: Connection,
+    submission_id: str,
+    *,
+    actor_user_id: str | None = None,
+) -> ReferenceVerificationBatch:
     parsed_document = connection.execute(
         """
         SELECT pd.id
@@ -68,7 +88,7 @@ def verify_references_for_submission(connection: Connection, submission_id: str)
     for reference in reference_rows:
         lookup = _lookup_reference(connection, client, reference)
         result = _assess_crossref_match(reference, lookup)
-        verification_ids.append(_record_verification(connection, reference, result))
+        verification_ids.append(_record_verification(connection, reference, result, actor_user_id))
 
     return ReferenceVerificationBatch(
         submission_id=submission_id,
@@ -100,6 +120,7 @@ def _record_verification(
     connection: Connection,
     reference: dict,
     result: ReferenceVerificationResult,
+    actor_user_id: str | None = None,
 ) -> str:
     verification_id = _new_id()
     lookup = result.lookup
@@ -153,10 +174,11 @@ def _record_verification(
             INSERT INTO audit_events (
               id, actor_user_id, entity_type, entity_id, action, details_json
             )
-            VALUES (%s, NULL, 'reference_verification', %s, 'verified_with_crossref', %s::jsonb)
+            VALUES (%s, %s, 'reference_verification', %s, 'verified_with_crossref', %s::jsonb)
             """,
             (
                 _new_id(),
+                actor_user_id,
                 verification_id,
                 json.dumps(
                     {
@@ -395,3 +417,343 @@ def _empty_match_features(reference: dict, work: CrossrefWork | None) -> dict:
         "publication_year_conflict": bool(reference.get("publication_year") and work and work.publication_year),
         "lookup_type": None,
     }
+
+
+# --------------------------------------------------------------------------
+# AI plausibility pass
+#
+# Runs only on references Crossref did not confirm, and only ever adds a second
+# record beside the Crossref one. Nothing here overwrites a prior verification.
+# --------------------------------------------------------------------------
+
+MAX_PLAUSIBILITY_REFERENCES = 60
+
+
+def assess_unverified_references(
+    connection: Connection,
+    submission_id: str,
+    *,
+    actor_user_id: str | None = None,
+) -> ReferenceVerificationBatch:
+    """Ask the configured model whether unconfirmed references look like real works.
+
+    Returns an empty batch when no reference needs the pass, or when no provider is
+    configured — an unavailable optional check is not an error. When a provider is
+    configured but fails, every candidate is recorded as `indeterminate` and flagged
+    for human review, so the missing check stays visible in the audit trail rather
+    than quietly disappearing.
+    """
+    parsed_document = connection.execute(
+        """
+        SELECT pd.id
+        FROM parsed_documents pd
+        JOIN thesis_versions tv ON tv.id = pd.thesis_version_id
+        WHERE tv.submission_id = %s
+        ORDER BY pd.created_at DESC
+        LIMIT 1
+        """,
+        (submission_id,),
+    ).fetchone()
+    if parsed_document is None:
+        raise KeyError(submission_id)
+
+    # Only references whose most recent Crossref outcome was not a clean match.
+    # A `verified` reference already has an authoritative record; asking a model to
+    # second-guess it would add cost, noise, and a chance of contradicting Crossref.
+    candidates = connection.execute(
+        """
+        SELECT dr.id, dr.parsed_document_id, dr.thesis_version_id, dr.raw_text,
+               dr.title, dr.authors_text, dr.publication_year, dr.doi,
+               crossref.status AS crossref_status,
+               crossref.confidence AS crossref_confidence,
+               crossref.match_explanation AS crossref_explanation,
+               crossref.evidence_json AS crossref_evidence
+        FROM document_references dr
+        JOIN LATERAL (
+          SELECT status, confidence, match_explanation, evidence_json
+          FROM reference_verifications
+          WHERE reference_id = dr.id AND source = 'crossref'
+          ORDER BY created_at DESC LIMIT 1
+        ) crossref ON TRUE
+        WHERE dr.parsed_document_id = %s AND crossref.status <> 'verified'
+        ORDER BY dr.bibliography_index ASC
+        LIMIT %s
+        """,
+        (parsed_document["id"], MAX_PLAUSIBILITY_REFERENCES),
+    ).fetchall()
+
+    empty = ReferenceVerificationBatch(
+        submission_id=submission_id,
+        parsed_document_id=parsed_document["id"],
+        verifications=[],
+    )
+    if not candidates:
+        return empty
+
+    config = load_runtime_ai_config(connection)
+    if not config.is_ready:
+        return empty
+
+    prepared = [
+        (reference, retrieve_ingested_evidence(reference["raw_text"], reference["doi"]))
+        for reference in candidates
+    ]
+
+    verification_ids: list[str] = []
+    batch_size = max(1, settings.ai_claim_batch_size)
+    for offset in range(0, len(prepared), batch_size):
+        batch = prepared[offset : offset + batch_size]
+        items = [
+            _build_plausibility_item(index, reference, excerpts)
+            for index, (reference, excerpts) in enumerate(batch)
+        ]
+        try:
+            assessments = assess_reference_plausibility(items, config, connection)
+        except Exception as exc:  # provider failure must stay visible, never silent
+            for reference, excerpts in batch:
+                verification_ids.append(
+                    _record_plausibility(
+                        connection,
+                        reference,
+                        _unavailable_result(excerpts, type(exc).__name__, config),
+                        actor_user_id,
+                    )
+                )
+            continue
+        for (reference, excerpts), assessment in zip(batch, assessments, strict=True):
+            verification_ids.append(
+                _record_plausibility(
+                    connection,
+                    reference,
+                    _plausibility_result(assessment, excerpts, config),
+                    actor_user_id,
+                )
+            )
+            _escalate_to_council_if_unsettled(
+                connection,
+                submission_id=submission_id,
+                reference=reference,
+                excerpts=excerpts,
+                assessment=assessment,
+                config=config,
+            )
+
+    return ReferenceVerificationBatch(
+        submission_id=submission_id,
+        parsed_document_id=parsed_document["id"],
+        verifications=[
+            _get_verification(connection, verification_id) for verification_id in verification_ids
+        ],
+    )
+
+
+def _build_plausibility_item(index: int, reference: dict, excerpts: list[dict]) -> dict:
+    """Reference metadata only. No thesis body text and no student identity leave here."""
+    crossref_evidence = reference["crossref_evidence"] or {}
+    return {
+        "item_index": index,
+        "reference_text": reference["raw_text"],
+        "parsed_title": reference["title"],
+        "parsed_authors": reference["authors_text"],
+        "parsed_year": reference["publication_year"],
+        "parsed_doi": reference["doi"],
+        "crossref_status": reference["crossref_status"],
+        "crossref_confidence": float(reference["crossref_confidence"]),
+        "crossref_explanation": reference["crossref_explanation"],
+        "crossref_match_features": crossref_evidence.get("match_features"),
+        "ingested_paper_excerpts": excerpts,
+    }
+
+
+def _plausibility_result(
+    assessment: PlausibilityAssessment, excerpts: list[dict], config: RuntimeAIConfig
+) -> ReferenceVerificationResult:
+    flags = [f"ai_signal:{signal}" for signal in assessment.signals]
+    # A fabrication call always reaches a human, whatever confidence the model reports.
+    if assessment.assessment == "likely_fabricated":
+        flags.extend(["possible_ai_hallucination", "requires_human_review"])
+    elif assessment.requires_human_review:
+        flags.append("requires_human_review")
+    if not excerpts:
+        flags.append("no_ingested_paper_evidence")
+
+    return ReferenceVerificationResult(
+        source="ai_plausibility",
+        lookup=None,
+        status=assessment.assessment,
+        confidence=assessment.confidence,
+        explanation=assessment.explanation,
+        uncertainty_flags=flags,
+        evidence_json={
+            "module": "reference_ai_plausibility",
+            "prompt_version": PLAUSIBILITY_PROMPT_VERSION,
+            "provider": config.provider,
+            "model": config.model,
+            "signals": assessment.signals,
+            "requires_human_review": assessment.requires_human_review,
+            "cited_evidence_ids": assessment.evidence_ids,
+            "ingested_paper_excerpts": excerpts,
+        },
+    )
+
+
+def _unavailable_result(
+    excerpts: list[dict], error_type: str, config: RuntimeAIConfig
+) -> ReferenceVerificationResult:
+    return ReferenceVerificationResult(
+        source="ai_plausibility",
+        lookup=None,
+        status="indeterminate",
+        confidence=0.0,
+        explanation=(
+            "The plausibility check could not run, so this reference has not been assessed "
+            "for fabrication. A supervisor should review it manually."
+        ),
+        uncertainty_flags=["ai_plausibility_unavailable", "requires_human_review"],
+        evidence_json={
+            "module": "reference_ai_plausibility",
+            "prompt_version": PLAUSIBILITY_PROMPT_VERSION,
+            "provider": config.provider,
+            "model": config.model,
+            "error_type": error_type,
+            "ingested_paper_excerpts": excerpts,
+        },
+    )
+
+
+def _record_plausibility(
+    connection: Connection,
+    reference: dict,
+    result: ReferenceVerificationResult,
+    actor_user_id: str | None = None,
+) -> str:
+    verification_id = _new_id()
+    with connection.transaction():
+        connection.execute(
+            """
+            INSERT INTO reference_verifications (
+              id, reference_id, parsed_document_id, thesis_version_id, source,
+              lookup_cache_id, status, matched_doi, matched_title, matched_authors_text,
+              matched_publication_year, matched_venue, confidence, match_explanation,
+              uncertainty_flags, evidence_json
+            )
+            VALUES (%s, %s, %s, %s, %s, NULL, %s, NULL, NULL, NULL, NULL, NULL,
+                    %s, %s, %s::jsonb, %s::jsonb)
+            """,
+            (
+                verification_id,
+                reference["id"],
+                reference["parsed_document_id"],
+                reference["thesis_version_id"],
+                result.source,
+                result.status,
+                result.confidence,
+                result.explanation,
+                json.dumps(result.uncertainty_flags),
+                json.dumps(result.evidence_json),
+            ),
+        )
+        connection.execute(
+            """
+            INSERT INTO audit_events (
+              id, actor_user_id, entity_type, entity_id, action, details_json
+            )
+            VALUES (%s, %s, 'reference_verification', %s,
+                    'assessed_reference_plausibility', %s::jsonb)
+            """,
+            (
+                _new_id(),
+                actor_user_id,
+                verification_id,
+                json.dumps(
+                    {
+                        "reference_id": reference["id"],
+                        "source": result.source,
+                        "status": result.status,
+                        "confidence": result.confidence,
+                        "uncertainty_flags": result.uncertainty_flags,
+                    }
+                ),
+            ),
+        )
+    return verification_id
+
+
+def _escalation_reason(assessment) -> str | None:
+    """Why a single model could not settle this reference, or None if it did.
+
+    Only these cases are escalated. A deliberation is six model calls against
+    one, so spending it where the ordinary check was confident would multiply
+    the cost of every draft for no added judgement. These are the cases where
+    the alternative is a supervisor deciding with nothing but "indeterminate"
+    in front of them.
+    """
+    if assessment.assessment == "indeterminate":
+        return "The automated check could not tell whether this source exists."
+    if assessment.confidence < settings.council_escalation_confidence:
+        return (
+            "The automated check reported low confidence "
+            f"({assessment.confidence:.2f})."
+        )
+    if assessment.assessment == "likely_fabricated":
+        # Escalated despite being confident: this is the assertion with the
+        # worst consequence if wrong, and the one a student is most likely to
+        # contest. A second, adversarial reading is worth its cost here.
+        return "The automated check called this source likely fabricated."
+    return None
+
+
+def _escalate_to_council_if_unsettled(
+    connection,
+    *,
+    submission_id: str,
+    reference: dict,
+    excerpts: list[dict],
+    assessment,
+    config,
+) -> None:
+    """Ask THE_COUNCIL about a reference the ordinary check left unresolved.
+
+    Advisory only: the deliberation is stored beside the assessment for the
+    supervisor to read. Nothing here changes the recorded verification, the
+    rubric score, or the routing decision - a council that could move those
+    would be a second automated authority, which is exactly what this product
+    refuses to build.
+
+    Failures are swallowed. The reference has already been assessed and
+    recorded; losing an advisory opinion must not lose the run.
+    """
+    if not settings.council_escalation_enabled:
+        return
+    reason = _escalation_reason(assessment)
+    if reason is None:
+        return
+
+    try:
+        from app.services.council import deliberate
+
+        deliberate(
+            connection,
+            subject=reference.get("raw_text", "")[:400],
+            question=(
+                "Does this cited source exist as described, and what should a "
+                "supervisor check before accepting it?"
+            ),
+            evidence={
+                "reference": _build_plausibility_item(0, reference, excerpts),
+                "automated_assessment": {
+                    "verdict": assessment.assessment,
+                    "confidence": assessment.confidence,
+                    "signals": list(assessment.signals),
+                    "explanation": assessment.explanation,
+                },
+            },
+            escalation_reason=reason,
+            config=config,
+            submission_id=submission_id,
+            reference_id=reference["id"],
+        )
+    except Exception:  # noqa: BLE001 - see docstring
+        logger.exception(
+            "Council escalation failed for reference %s", reference.get("id")
+        )

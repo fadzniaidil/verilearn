@@ -136,6 +136,24 @@ def _convert_text(path: Path, *, original_filename: str, source_format: str) -> 
     )
 
 
+# The provenance line every converted review copy carries. Exported so the
+# parser can recognise the system's own output and keep it out of the student's
+# text: it is machine-authored, and scoring it as a claim would put words the
+# student never wrote in front of a supervisor.
+CONVERSION_BANNER_MARKER = "for VERILEARN review. Parser engine:"
+
+
+def is_conversion_banner(block: str) -> bool:
+    """Is this Markdown block the converter's own provenance note?
+
+    Matched on the blockquote marker plus the fixed phrase, not on the whole
+    sentence, so a change to the wording around it does not silently stop the
+    banner being filtered.
+    """
+    stripped = block.strip()
+    return stripped.startswith(">") and CONVERSION_BANNER_MARKER in stripped
+
+
 def _markdown_document(
     *,
     title: str,

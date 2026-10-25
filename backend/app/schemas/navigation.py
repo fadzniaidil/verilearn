@@ -18,7 +18,7 @@ class NavigationItemBase(BaseModel):
     def validate_page_key(cls, page_key: str) -> str:
         implemented = {
             "dashboard", "student", "supervisor", "admin",
-            "menu-management", "examiner", "coordinator", "research-papers",
+            "menu-management", "examiner", "coordinator", "research-papers", "second-brain",
         }
         if page_key not in implemented:
             raise ValueError("Page key does not map to an implemented frontend page")

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 
-import type { MarkdownPaperSummary } from '../api/markdownPapers'
+import { markdownPaperPdfUrl, type MarkdownPaperSummary } from '../api/markdownPapers'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 
@@ -94,11 +94,11 @@ export function ResearchPapersPage(props: {
              row is the control, so 132 entries scan without 132 buttons. */
           <ul className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
             {filtered.map((paper) => (
-              <li key={paper.id}>
+              <li key={paper.id} className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => props.onOpenPaper(paper)}
-                  className="flex w-full cursor-pointer items-baseline gap-4 px-2 py-3 text-left transition-colors duration-150 hover:bg-[var(--surface-sunken)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--signal)]"
+                  className="flex min-w-0 flex-1 cursor-pointer items-baseline gap-4 px-2 py-3 text-left transition-colors duration-150 hover:bg-[var(--surface-sunken)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--signal)]"
                 >
                   <span className="w-12 shrink-0 font-[family-name:var(--font-mono)] text-[0.75rem] text-[var(--text-3)]">
                     {paper.year ?? '—'}
@@ -112,6 +112,17 @@ export function ResearchPapersPage(props: {
                     </span>
                   </span>
                 </button>
+                {paper.pdf_available && (
+                  <a
+                    href={markdownPaperPdfUrl(paper.id)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`Open original PDF of ${paper.title}`}
+                    className="mr-2 shrink-0 rounded-md border border-[var(--line)] px-2.5 py-1 font-[family-name:var(--font-mono)] text-[0.75rem] text-[var(--text-2)] transition-colors duration-150 hover:bg-[var(--surface-sunken)] hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--signal)]"
+                  >
+                    PDF
+                  </a>
+                )}
               </li>
             ))}
           </ul>

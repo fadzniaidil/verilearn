@@ -31,6 +31,22 @@ class ThesisVersion(BaseModel):
     markdown_engine: str | None
     markdown_warnings: list[str]
     markdown_error: str | None
+    # The Claude hallucination check on this draft. Five states, because
+    # "nobody has checked this" and "the check found nothing" must never read
+    # the same on screen:
+    #   not_started - uploaded before automatic checking existed
+    #   queued      - upload accepted, the check has not begun
+    #   running     - the model is being called
+    #   complete    - the check finished (read `verification_error` for stages
+    #                 that could not run within it)
+    #   failed      - the check could not complete; the draft is unverified and
+    #                 was routed to supervisor review
+    verification_state: str
+    verification_started_at: datetime | None
+    verification_finished_at: datetime | None
+    # Non-null on `failed`, and on `complete` when some stage inside the run did
+    # not execute. Plain language: a student reads this.
+    verification_error: str | None
     uploaded_at: datetime
 
 

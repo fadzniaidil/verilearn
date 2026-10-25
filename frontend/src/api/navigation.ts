@@ -1,3 +1,5 @@
+import { readApiError } from './errors'
+
 import type { UserRole } from './auth'
 
 export type NavigationItem = {
@@ -17,7 +19,7 @@ export type NavigationItem = {
 export type NavigationItemInput = Omit<NavigationItem, 'id' | 'created_at' | 'updated_at'>
 
 async function parse<T>(response: Response): Promise<T> {
-  if (!response.ok) throw new Error((await response.text()) || `Request failed: ${response.status}`)
+  if (!response.ok) throw new Error(await readApiError(response, `Request failed: ${response.status}`))
   return response.json() as Promise<T>
 }
 
