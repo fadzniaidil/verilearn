@@ -14,13 +14,26 @@ from app.api.routes.research_library import router as research_library_router
 from app.api.routes.students import router as students_router
 from app.api.routes.submissions import router as submissions_router
 from app.api.routes.supervisors import router as supervisors_router
+from app.api.routes.second_brain import router as second_brain_router
 from app.core.config import settings
 from app.db.migrate import run_migrations
+from app.services.auto_verification import recover_interrupted_runs
+from app.services.second_brain.paper_crawl.jobs import recover_interrupted_crawl_jobs
+from app.services.second_brain.paper_crawl.stage import recover_interrupted_staging
+from app.services.second_brain.vault_cli import recover_interrupted_vault_runs
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     run_migrations()
+    # A verification task lives in this process. If the process died mid-run the
+    # version is still marked 'running', and the student is shown a spinner that
+    # will never resolve - worse than being told the check did not finish, since
+    # one invites waiting and the other invites retrying.
+    recover_interrupted_runs()
+    recover_interrupted_vault_runs()
+    recover_interrupted_crawl_jobs()
+    recover_interrupted_staging()
     yield
 
 
@@ -51,6 +64,7 @@ def create_app() -> FastAPI:
     app.include_router(research_library_router, prefix="/api")
     app.include_router(students_router, prefix="/api")
     app.include_router(supervisors_router, prefix="/api")
+    app.include_router(second_brain_router, prefix="/api")
     return app
 
 

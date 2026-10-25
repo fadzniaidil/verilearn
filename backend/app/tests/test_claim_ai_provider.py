@@ -1,108 +1,143 @@
+"""Tests for the claim-evidence assessment provider.
+
+The provider runs through the local Claude Code CLI. What is worth pinning down
+is the contract the caller depends on: a disabled provider yields nothing rather
+than failing, only bounded claim and reference metadata is transmitted, and any
+malformed or incomplete response is rejected instead of being trusted.
+"""
+
 import json
+import subprocess
 
 import pytest
 
-from app.services.claims import ai_provider
+from app.services import ai_cli
 from app.services.ai_settings import RuntimeAIConfig
+from app.services.claims import ai_provider
+
+CONFIG = RuntimeAIConfig("claude_cli", "claude-sonnet-5", True)
+
+ITEM = {
+    "item_index": 0,
+    "claim": "Accuracy improved by 20%.",
+    "citation": "(Smith, 2024)",
+    "reference": "Smith (2024). Study.",
+    "verification_status": "verified",
+    "verification_confidence": 0.9,
+}
 
 
-class _Response:
-    def raise_for_status(self) -> None:
-        return None
+def _fake_cli(captured: dict, result: str, is_error: bool = False):
+    def _run(command, **kwargs):
+        captured["command"] = command
+        captured["kwargs"] = kwargs
+        envelope = json.dumps({"is_error": is_error, "subtype": "success", "result": result})
+        return subprocess.CompletedProcess(command, 0, stdout=envelope, stderr="")
 
-    def json(self) -> dict:
-        return {"output_text": json.dumps({"assessments": [{
-            "item_index": 0, "support_status": "unverified", "confidence": 0.65,
-            "failure_mode": "uncertain", "explanation": "No abstract was supplied.",
-            "requires_human_review": True, "evidence_ids": [],
-        }]})}
+    return _run
 
 
-class _Client:
-    def __init__(self, **kwargs) -> None:
-        self.request = None
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args) -> None:
-        return None
-
-    def post(self, url, **kwargs):
-        self.request = kwargs
-        assert kwargs["json"]["store"] is False
-        assert "full thesis" not in json.dumps(kwargs["json"]).lower()
-        return _Response()
+def _assessment(**overrides) -> dict:
+    base = {
+        "item_index": 0,
+        "support_status": "unverified",
+        "confidence": 0.65,
+        "failure_mode": "uncertain",
+        "explanation": "No ingested excerpt addressed this claim.",
+        "requires_human_review": True,
+        "evidence_ids": [],
+    }
+    base.update(overrides)
+    return base
 
 
-def test_provider_uses_structured_output_and_minimal_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ai_provider.httpx, "Client", _Client)
+def test_assessment_round_trips_through_the_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict = {}
+    monkeypatch.setattr(
+        ai_cli.subprocess,
+        "run",
+        _fake_cli(captured, json.dumps({"assessments": [_assessment()]})),
+    )
 
-    results = ai_provider.assess_claim_evidence([{
-        "item_index": 0, "claim": "Accuracy improved by 20%.",
-        "citation": "(Smith, 2024)", "reference": "Smith (2024). Study.",
-        "verification_status": "verified", "verification_confidence": 0.9,
-    }], RuntimeAIConfig("openai", "gpt-5-mini", "test-key", True))
+    results = ai_provider.assess_claim_evidence([ITEM], CONFIG)
 
     assert results[0].support_status == "unverified"
     assert results[0].requires_human_review is True
+    assert "--model" in captured["command"]
+    assert "claude-sonnet-5" in captured["command"]
 
 
-def test_provider_is_disabled_without_explicit_enablement(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_only_bounded_claim_and_reference_metadata_is_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict = {}
+    monkeypatch.setattr(
+        ai_cli.subprocess,
+        "run",
+        _fake_cli(captured, json.dumps({"assessments": [_assessment()]})),
+    )
+
+    ai_provider.assess_claim_evidence([ITEM], CONFIG)
+
+    sent = json.loads(captured["kwargs"]["input"])
+    assert sent["items"] == [ITEM]
+    # No full thesis text, and nothing identifying the student.
+    assert set(sent) == {"prompt_version", "items"}
+
+
+def test_provider_is_disabled_without_explicit_enablement() -> None:
     assert ai_provider.assess_claim_evidence(
-        [{"item_index": 0}], RuntimeAIConfig("openai", "gpt-5-mini", "test-key", False)
+        [ITEM], RuntimeAIConfig("claude_cli", "claude-sonnet-5", False)
     ) == []
+    assert ai_provider.assess_claim_evidence([], CONFIG) == []
 
 
-class _ClaudeResponse(_Response):
-    def json(self) -> dict:
-        return {"content": [{"type": "tool_use", "input": {"assessments": [{
-            "item_index": 0, "support_status": "unverified", "confidence": 0.7,
-            "failure_mode": "uncertain", "explanation": "Source text is unavailable.",
-            "requires_human_review": True, "evidence_ids": [],
-        }]}}]}
-
-
-class _ClaudeClient(_Client):
-    def post(self, url, **kwargs):
-        assert url == "https://api.anthropic.com/v1/messages"
-        assert kwargs["headers"]["x-api-key"] == "claude-key"
-        assert kwargs["json"]["tool_choice"]["name"] == "record_claim_assessments"
-        return _ClaudeResponse()
-
-
-def test_anthropic_provider_uses_forced_structured_tool(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ai_provider.httpx, "Client", _ClaudeClient)
-    results = ai_provider.assess_claim_evidence(
-        [{"item_index": 0, "claim": "A claim"}],
-        RuntimeAIConfig("anthropic", "claude-sonnet", "claude-key", True),
+def test_hallucination_failure_mode_survives_the_round_trip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        ai_cli.subprocess,
+        "run",
+        _fake_cli(
+            {},
+            json.dumps(
+                {
+                    "assessments": [
+                        _assessment(
+                            support_status="unsupported",
+                            failure_mode="possible_ai_hallucination",
+                            confidence=0.88,
+                        )
+                    ]
+                }
+            ),
+        ),
     )
-    assert results[0].failure_mode == "uncertain"
+
+    result = ai_provider.assess_claim_evidence([ITEM], CONFIG)[0]
+
+    assert result.failure_mode == "possible_ai_hallucination"
+    assert result.support_status == "unsupported"
 
 
-class _OllamaResponse(_Response):
-    def json(self) -> dict:
-        return {"message": {"content": json.dumps({"assessments": [{
-            "item_index": 0, "support_status": "supported", "confidence": 0.91,
-            "failure_mode": "none", "explanation": "The supplied excerpt supports the claim.",
-            "requires_human_review": False, "evidence_ids": ["paper-1:excerpt-2"],
-        }]})}}
-
-
-class _OllamaClient(_Client):
-    def post(self, url, **kwargs):
-        assert url == "https://ollama.com/api/chat"
-        assert kwargs["headers"]["Authorization"] == "Bearer ollama-key"
-        assert kwargs["json"]["stream"] is False
-        assert kwargs["json"]["format"]["type"] == "object"
-        return _OllamaResponse()
-
-
-def test_ollama_cloud_provider_uses_authenticated_structured_chat(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ai_provider.httpx, "Client", _OllamaClient)
-    results = ai_provider.assess_claim_evidence(
-        [{"item_index": 0, "claim": "A grounded claim", "evidence": [{"evidence_id": "paper-1:excerpt-2"}]}],
-        RuntimeAIConfig("ollama", "gpt-oss:120b", "ollama-key", True, "https://ollama.com"),
+def test_incomplete_batch_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A skipped item must fail loudly, not leave a claim silently unassessed."""
+    monkeypatch.setattr(
+        ai_cli.subprocess,
+        "run",
+        _fake_cli({}, json.dumps({"assessments": [_assessment()]})),
     )
-    assert results[0].support_status == "supported"
-    assert results[0].evidence_ids == ["paper-1:excerpt-2"]
+
+    with pytest.raises(ValueError, match="incomplete or duplicate"):
+        ai_provider.assess_claim_evidence([ITEM, {**ITEM, "item_index": 1}], CONFIG)
+
+
+def test_malformed_output_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        ai_cli.subprocess,
+        "run",
+        _fake_cli({}, json.dumps({"assessments": [{"item_index": 0}]})),
+    )
+
+    with pytest.raises(ValueError, match="invalid structured output"):
+        ai_provider.assess_claim_evidence([ITEM], CONFIG)

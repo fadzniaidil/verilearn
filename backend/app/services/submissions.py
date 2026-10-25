@@ -95,34 +95,57 @@ def _assign_student_to_supervisor(
     supervisor_id: str,
     assigned_by_user_id: str | None,
 ) -> None:
+    """Attach a supervisor named on the submission payload to the student.
+
+    The first supervisor a student acquires becomes the main one; any later
+    addition through this path is a co-supervisor. This route must never move
+    academic authority away from a sitting main supervisor - that is an admin
+    act, done deliberately through the admin assignment route.
+    """
+    has_main = connection.execute(
+        """
+        SELECT 1 FROM student_supervisor_assignments
+        WHERE student_id = %s AND is_active AND role = 'main' AND supervisor_id <> %s
+        """,
+        (student_id, supervisor_id),
+    ).fetchone()
+    role = "co" if has_main else "main"
+
     connection.execute(
         """
         INSERT INTO student_supervisor_assignments (
           id,
           student_id,
           supervisor_id,
+          role,
           assigned_by_user_id
         )
-        VALUES (%s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s)
         ON CONFLICT (student_id, supervisor_id) DO UPDATE
         SET is_active = TRUE,
             updated_at = NOW()
         """,
-        (_new_id(), student_id, supervisor_id, assigned_by_user_id),
+        (_new_id(), student_id, supervisor_id, role, assigned_by_user_id),
     )
 
 
-def _get_active_supervisor_assignment(
+def _get_main_supervisor_id(
     connection: Connection,
     *,
     student_id: str,
 ) -> str | None:
+    """The supervisor who will hold academic authority over this submission.
+
+    Only the main supervisor is stamped onto the submission: that column is what
+    the decision route authorizes against. Co-supervisors are resolved at read
+    time from the assignment table, so adding or removing an adviser never
+    rewrites a draft's history.
+    """
     row = connection.execute(
         """
         SELECT supervisor_id
         FROM student_supervisor_assignments
-        WHERE student_id = %s AND is_active = TRUE
-        ORDER BY created_at ASC
+        WHERE student_id = %s AND is_active = TRUE AND role = 'main'
         LIMIT 1
         """,
         (student_id,),
@@ -155,18 +178,28 @@ def _insert_audit_event(
 def create_submission(
     connection: Connection,
     payload: SubmissionCreate,
+    *,
+    student_id: str | None = None,
 ) -> SubmissionDetail:
-    with connection.transaction():
-        student_id = _upsert_user(
-            connection,
-            name=payload.student_name,
-            email=payload.student_email,
-            role="student",
-        )
+    """Create a submission for a student.
 
-        supervisor_id = None
+    `student_id` comes from the authenticated session. It is the authority on
+    who owns the draft: the name and email in the payload are display metadata
+    and must not be able to file a submission under another student's identity.
+    It stays optional so the service can still be driven directly in tests and
+    scripts, where there is no session to read.
+    """
+    with connection.transaction():
+        if student_id is None:
+            student_id = _upsert_user(
+                connection,
+                name=payload.student_name,
+                email=payload.student_email,
+                role="student",
+            )
+
         if payload.supervisor_email:
-            supervisor_id = _upsert_user(
+            named_supervisor_id = _upsert_user(
                 connection,
                 name=payload.supervisor_name or payload.supervisor_email,
                 email=payload.supervisor_email,
@@ -175,18 +208,18 @@ def create_submission(
             _assign_student_to_supervisor(
                 connection,
                 student_id=student_id,
-                supervisor_id=supervisor_id,
+                supervisor_id=named_supervisor_id,
                 assigned_by_user_id=None,
             )
-        else:
-            supervisor_id = _get_active_supervisor_assignment(
-                connection,
-                student_id=student_id,
+
+        # Resolved after any payload-named assignment, and always from the
+        # assignment table rather than the payload: naming a co-supervisor on the
+        # form must not make them the one who decides.
+        supervisor_id = _get_main_supervisor_id(connection, student_id=student_id)
+        if supervisor_id is None:
+            raise ValueError(
+                "Student must have an active main supervisor before submission."
             )
-            if supervisor_id is None:
-                raise ValueError(
-                    "Student must have at least one assigned supervisor before submission."
-                )
 
         submission_id = _new_id()
         connection.execute(
@@ -257,6 +290,10 @@ def get_submission(connection: Connection, submission_id: str) -> SubmissionDeta
           markdown_engine,
           markdown_warnings,
           markdown_error,
+          verification_state,
+          verification_started_at,
+          verification_finished_at,
+          verification_error,
           uploaded_at
         FROM thesis_versions
         WHERE submission_id = %s

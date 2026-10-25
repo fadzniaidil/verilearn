@@ -1,3 +1,4 @@
+import { readApiError } from './errors'
 import type { SubmissionDetail } from './submissions'
 
 export type AssignedSupervisor = {
@@ -6,13 +7,14 @@ export type AssignedSupervisor = {
   supervisor_username: string
   supervisor_name: string
   supervisor_email: string
+  /** 'main' decides on this student's submissions; 'co' advises on them. */
+  role: 'main' | 'co'
   assigned_at: string
 }
 
 async function parseResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
-    const message = await response.text()
-    throw new Error(message || `Request failed with status ${response.status}`)
+    throw new Error(await readApiError(response, `Request failed with status ${response.status}`))
   }
 
   return response.json() as Promise<T>

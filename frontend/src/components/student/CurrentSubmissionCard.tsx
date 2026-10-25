@@ -5,6 +5,7 @@ import type {
   SubmissionDetail,
 } from '../../api/submissions'
 import { formatBytes } from '../../lib/format'
+import { VerificationStatus } from './VerificationStatus'
 import type { SubmissionFlow } from '../../lib/submissionFlow'
 
 const primaryButton =
@@ -37,6 +38,7 @@ export function CurrentSubmissionCard(props: {
   canVerify: boolean
   canScore: boolean
   onUpload: () => void
+  onRunVerification: () => void
   onAnalyze: () => void
   onRefreshAnalysis: () => void
   onVerifyReferences: () => void
@@ -51,9 +53,7 @@ export function CurrentSubmissionCard(props: {
   return (
     <section className="rounded-[var(--r-md)] border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-1)]">
       <header className="border-b border-[var(--line)] px-5 py-4">
-        <p className="font-[family-name:var(--font-mono)] text-[0.6875rem] uppercase tracking-[0.14em] text-[var(--text-3)]">
-          Next step
-        </p>
+        <p className="font-[family-name:var(--font-mono)] text-[0.6875rem] uppercase tracking-[0.14em] text-[var(--text-3)]">Your next step</p>
         <h3 className="mt-1 font-[family-name:var(--font-ui)] text-[1.0625rem] font-semibold tracking-tight text-[var(--text)]">
           {flow.nextAction}
         </h3>
@@ -64,6 +64,13 @@ export function CurrentSubmissionCard(props: {
             : 'Uploading a file always creates a new version; earlier versions and their analyses are kept.'}
         </p>
       </header>
+
+      <div className="border-b border-[var(--line)] px-5 py-4">
+        {/* Directly under the next step, above the upload control: the check
+            starts by itself, so this is the only place the student learns it is
+            happening at all. */}
+        <VerificationStatus version={latestVersion} />
+      </div>
 
       <div className="px-5 py-5">
         <div className="rounded-[var(--r-sm)] border border-dashed border-[var(--line-strong)] bg-[var(--surface-sunken)] px-4 py-4">
@@ -99,53 +106,71 @@ export function CurrentSubmissionCard(props: {
               ? 'Uploading…'
               : isResubmission
                 ? `Submit version ${flow.versionCount + 1}`
-                : 'Submit version 1'}
+                : 'Submit first draft'}
           </button>
           {latestVersion && (
             <button
               type="button"
               className={latestAnalysis ? secondaryButton : primaryButton}
-              disabled={!props.canAnalyze}
-              onClick={props.onAnalyze}
+              disabled={props.isAnalyzing}
+              onClick={props.onRunVerification}
             >
-              {props.isAnalyzing ? 'Analyzing…' : latestAnalysis ? 'Re-run analysis' : 'Run analysis'}
-            </button>
-          )}
-          {latestAnalysis && (
-            <button
-              type="button"
-              className={secondaryButton}
-              onClick={props.onAnalyzeClaims}
-            >
-              {claimAnalysis ? 'Re-run claim analysis' : 'Analyze claims'}
-            </button>
-          )}
-          {latestAnalysis && (
-            <button
-              type="button"
-              className={secondaryButton}
-              disabled={!props.canVerify}
-              onClick={props.onVerifyReferences}
-            >
-              {props.isVerifying ? 'Verifying…' : 'Verify references'}
-            </button>
-          )}
-          {latestAnalysis && (
-            <button
-              type="button"
-              className={scoringResult ? secondaryButton : primaryButton}
-              disabled={!props.canScore}
-              onClick={props.onScoreAndRoute}
-            >
-              {props.isScoring ? 'Scoring…' : scoringResult ? 'Re-score and route' : 'Score and route'}
-            </button>
-          )}
-          {latestVersion && (
-            <button type="button" className={secondaryButton} onClick={props.onRefreshAnalysis}>
-              Refresh analysis
+              {props.isAnalyzing
+                ? 'Verifying…'
+                : latestAnalysis
+                  ? 'Re-run AI verification'
+                  : 'Run AI verification'}
             </button>
           )}
         </div>
+
+        {latestVersion && (
+          /* Stage 02 runs as one action above. These re-run a single stage —
+             useful when one step failed or a setting changed, but not the path
+             a student is meant to follow, so they are folded away by default. */
+          <details className="mt-4 border-t border-[var(--line)] pt-3">
+            <summary className="cursor-pointer font-[family-name:var(--font-mono)] text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--text-3)] hover:text-[var(--text-2)]">
+              Run one stage on its own
+            </summary>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={secondaryButton}
+                disabled={!props.canAnalyze}
+                onClick={props.onAnalyze}
+              >
+                {props.isAnalyzing ? 'Parsing…' : 'Parse document'}
+              </button>
+              <button
+                type="button"
+                className={secondaryButton}
+                disabled={!props.canVerify}
+                onClick={props.onVerifyReferences}
+              >
+                {props.isVerifying ? 'Verifying…' : 'Verify references'}
+              </button>
+              <button
+                type="button"
+                className={secondaryButton}
+                disabled={!latestAnalysis}
+                onClick={props.onAnalyzeClaims}
+              >
+                {claimAnalysis ? 'Re-run claim analysis' : 'Analyze claims'}
+              </button>
+              <button
+                type="button"
+                className={secondaryButton}
+                disabled={!props.canScore}
+                onClick={props.onScoreAndRoute}
+              >
+                {props.isScoring ? 'Scoring…' : scoringResult ? 'Re-score and route' : 'Score and route'}
+              </button>
+              <button type="button" className={secondaryButton} onClick={props.onRefreshAnalysis}>
+                Refresh analysis
+              </button>
+            </div>
+          </details>
+        )}
       </div>
     </section>
   )

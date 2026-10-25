@@ -293,6 +293,7 @@ MVP implementation note:
 - Missing, low-confidence, conflicting, or failed verification results remain review-worthy and must not become final academic judgement.
 - The backend route is `POST /api/submissions/{id}/verify-references`.
 - A crawler support API now exists at `/api/v1/crawl` for Crossref/DOI lookup, arXiv and OpenAlex open-access search, optional Scopus/IEEE/SerpAPI-backed search, Unpaywall OA resolution, and open-access PDF download/indexing. Its stored metadata supports supervisor evidence gathering and does not replace the Crossref verification/routing workflow.
+- For a submission reference that Crossref cannot confirm, the automatic run searches Crossref and OpenAlex for a similar public metadata candidate and records it for supervisor review. A candidate is never a confirmation or an automatic Second Brain ingest.
 - Crawler search defaults to full-text-only results where a downloadable open-access PDF can be resolved; clients can set `full_text_only` to `false` when they also want abstract or landing-page candidates.
 - Sci-Hub or access-bypass sources must not be integrated; paywalled or restricted sources should be marked as unavailable/review-worthy instead of bypassed.
 
@@ -724,4 +725,4 @@ Suggested endpoints:
 - How should expert overrides be weighted in future model improvement?
 # Shared research-papers page
 
-Admins and supervisors can browse the repository's ingested Markdown-paper corpus from the dedicated `/research-papers` page. The supporting read-only APIs are `GET /api/research-library/markdown-papers` and `GET /api/research-library/markdown-papers/{paper_id}`. This catalogue supports human research and review; it does not make academic judgements.
+Admins and supervisors can browse the repository's ingested Markdown-paper corpus from the dedicated `/research-papers` page. The supporting read-only APIs are `GET /api/research-library/markdown-papers` and `GET /api/research-library/markdown-papers/{paper_id}`, plus `GET /api/research-library/markdown-papers/{paper_id}/pdf` for the original PDF when the vault holds one. This catalogue supports human research and review; it does not make academic judgements.

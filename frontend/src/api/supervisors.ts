@@ -1,3 +1,4 @@
+import { readApiError } from './errors'
 import type { SubmissionDetail } from './submissions'
 
 export type CountMetric = {
@@ -14,6 +15,38 @@ export type ConfidenceOutcomeMetric = {
 export type CommonIssueMetric = {
   issue: string
   count: number
+}
+
+/** How much of the automated reference checking a human has confirmed.
+ *
+ * `unjudged` is reported beside the verdicts and never folded into them: a
+ * reference nobody judged is not one the supervisor agreed with. */
+export type ReferenceVerdictTotals = {
+  judged: number
+  unjudged: number
+  agree: number
+  disagree: number
+  unsure: number
+  /** null when nobody has taken a side. A rate over an empty denominator is not
+   *  a measurement, so the counts are the figures to show. */
+  agreement_rate: number | null
+}
+
+export type ReferenceCheckAccuracy = {
+  assessed_source: string | null
+  assessed_status: string | null
+  judged: number
+  agree: number
+  disagree: number
+  unsure: number
+  agreement_rate: number | null
+}
+
+export type RoutingCalibrationBand = {
+  band: string
+  decisions: number
+  overridden: number
+  override_rate: number | null
 }
 
 export type ExpertFeedbackDatum = {
@@ -37,6 +70,9 @@ export type SupervisorDashboard = {
   decision_outcomes: CountMetric[]
   confidence_by_decision: ConfidenceOutcomeMetric[]
   common_issues: CommonIssueMetric[]
+  reference_verdict_totals: ReferenceVerdictTotals
+  reference_check_accuracy: ReferenceCheckAccuracy[]
+  routing_calibration: RoutingCalibrationBand[]
   expert_feedback_dataset: ExpertFeedbackDatum[]
 }
 
@@ -48,6 +84,9 @@ export type EvidenceWorkspaceReference = {
   doi: string | null
   raw_text: string
   verification_status: string | null
+  /** The fabrication check, beside the Crossref outcome rather than instead of
+   *  it: a source Crossref cannot confirm is not thereby fabricated. */
+  plausibility_status?: string | null
   verification_confidence: number | null
   matched_venue: string | null
   uncertainty_flags: string[]
@@ -92,8 +131,7 @@ export type EvidenceWorkspace = {
 
 async function parseResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
-    const message = await response.text()
-    throw new Error(message || `Request failed with status ${response.status}`)
+    throw new Error(await readApiError(response, `Request failed with status ${response.status}`))
   }
 
   return response.json() as Promise<T>

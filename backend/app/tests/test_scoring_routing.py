@@ -49,13 +49,44 @@ def test_learning_policy_never_changes_priority_for_auto_approval() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_existence_points_cover_all_statuses() -> None:
-    assert routing._existence_points("verified") == 5.0
-    assert routing._existence_points("uncertain") == 2.5
-    assert routing._existence_points("lookup_failed") == 1.5
-    assert routing._existence_points("not_found") == 0.5
-    assert routing._existence_points("conflict") == 0.5
-    assert routing._existence_points(None) == 1.0
+def _reference(status: str | None, plausibility: str | None = None) -> dict:
+    return {"verification_status": status, "plausibility_status": plausibility}
+
+
+def test_existence_points_cover_all_crossref_statuses() -> None:
+    assert routing._existence_points(_reference("verified")) == 5.0
+    assert routing._existence_points(_reference("uncertain")) == 2.5
+    assert routing._existence_points(_reference("lookup_failed")) == 1.5
+    assert routing._existence_points(_reference("not_found")) == 0.5
+    assert routing._existence_points(_reference("conflict")) == 0.5
+    assert routing._existence_points(_reference(None)) == 1.0
+
+
+def test_unknown_verification_status_scores_conservatively_instead_of_raising() -> None:
+    """Regression: an AI plausibility status leaking into the Crossref field used
+    to raise KeyError and abort the whole scoring run."""
+    for status in ("likely_genuine", "likely_fabricated", "indeterminate", "nonsense"):
+        assert routing._existence_points(_reference(status)) == 1.0
+
+
+def test_fabrication_verdict_collapses_existence_to_zero() -> None:
+    assert routing._existence_points(_reference("not_found", "likely_fabricated")) == 0.0
+    # Even a Crossref match cannot outvote a fabrication call; it goes to a human.
+    assert routing._existence_points(_reference("verified", "likely_fabricated")) == 0.0
+
+
+def test_genuine_verdict_partially_rehabilitates_an_unindexed_reference() -> None:
+    """Unindexed books and regional journals are real, but never score as verified."""
+    assert routing._existence_points(_reference("not_found", "likely_genuine")) == 1.5
+    assert routing._existence_points(_reference("uncertain", "likely_genuine")) == 3.0
+    assert routing._existence_points(_reference("verified", "likely_genuine")) == 5.0
+
+
+def test_indeterminate_verdict_changes_nothing() -> None:
+    for status in ("verified", "uncertain", "not_found", "conflict", None):
+        assert routing._existence_points(_reference(status, "indeterminate")) == (
+            routing._existence_points(_reference(status))
+        )
 
 
 def test_credibility_points_reward_doi_and_venue_matches() -> None:
@@ -198,6 +229,9 @@ def test_classify_risk_low_band_with_conflict_forces_review(flag: str) -> None:
         "risk_level": "low",
         "priority": "normal",
         "routing_decision": "human_review_required",
+        # Recorded so a routing decision stays reconstructable after the
+        # configured threshold changes.
+        "high_confidence_threshold": routing.settings.high_confidence_threshold,
         "explanation": (
             "Low-risk score has uncertain or conflicting signals that require supervisor review."
         ),
@@ -274,7 +308,7 @@ def test_parsed_but_empty_references_is_not_reported_as_missing(monkeypatch: pyt
     """
     monkeypatch.setattr(
         routing,
-        "_latest_parsed_document",
+        "_current_parsed_document",
         lambda connection, submission_id: {"id": "parsed-1", "thesis_version_id": "tv-1"},
     )
     monkeypatch.setattr(routing, "_references_with_latest_verifications", lambda connection, parsed_id: [])
@@ -284,3 +318,54 @@ def test_parsed_but_empty_references_is_not_reported_as_missing(monkeypatch: pyt
 
     assert excinfo.value.submission_id == "submission-1"
     assert not isinstance(excinfo.value, KeyError)
+
+
+# ---------------------------------------------------------------------------
+# Threshold configurability and provenance
+# ---------------------------------------------------------------------------
+
+
+def test_confidence_threshold_is_read_at_call_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A setting that only takes effect after a restart is a setting in name only.
+
+    Both plan documents list the confidence threshold as an open decision, so it
+    has to be changeable without a code deploy - and the change has to apply to
+    the next decision, not the next restart.
+    """
+    flags: list[str] = []
+    monkeypatch.setattr(routing.settings, "high_confidence_threshold", 0.95)
+    strict = routing._classify_risk(total_score=18, confidence=0.9, uncertainty_flags=flags)
+    assert strict["routing_decision"] == "human_review_required"
+
+    monkeypatch.setattr(routing.settings, "high_confidence_threshold", 0.50)
+    lenient = routing._classify_risk(total_score=18, confidence=0.9, uncertainty_flags=flags)
+    assert lenient["routing_decision"] == "auto_approved"
+
+
+def test_the_threshold_that_decided_is_recorded_on_the_result() -> None:
+    """A row saying 'auto_approved' without saying what confidence was required
+    cannot be audited once the constant moves."""
+    result = routing._classify_risk(
+        total_score=18,
+        confidence=0.99,
+        uncertainty_flags=[],
+        high_confidence_threshold=0.7,
+    )
+    assert result["routing_decision"] == "auto_approved"
+    assert result["high_confidence_threshold"] == 0.7
+
+
+def test_raising_the_threshold_cannot_widen_auto_approval_for_flagged_cases() -> None:
+    """Configurability must not become a way around the human-review rule.
+
+    A review-worthy flag routes to a person whatever the threshold says - the
+    learning loop and the settings are both forbidden from widening autonomous
+    approval for uncertain cases.
+    """
+    result = routing._classify_risk(
+        total_score=20,
+        confidence=1.0,
+        uncertainty_flags=["crossref_not_found"],
+        high_confidence_threshold=0.0,
+    )
+    assert result["routing_decision"] == "human_review_required"

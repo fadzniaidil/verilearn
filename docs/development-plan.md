@@ -143,10 +143,11 @@ Implementation evidence:
 - The frontend application shell and typed API layer are implemented under
   `frontend/src/components/`, `frontend/src/api/`, and `frontend/src/hooks/`.
 - `useHealthCheck` calls `/api/health` and exposes checking, connected, and offline UI states.
-- Local and Docker run instructions are documented in the component READMEs and
-  `ARCHITECTURE.md`.
+- Local run instructions are documented in the component READMEs and `ARCHITECTURE.md`.
+  There is deliberately no container runtime: AI verification shells out to a local CLI
+  (Claude Code or Codex), which needs a signed-in session on the machine running the backend.
 - Verification: backend tests pass, frontend production build and lint pass, and the live
-  frontend proxy reaches the backend health endpoint in Docker.
+  frontend proxy reaches the backend health endpoint.
 
 Goal:
 
@@ -676,12 +677,24 @@ A feature is done when:
 - Risk routing has been verified.
 - Documentation is updated when scope, routes, schema, or workflow changes.
 
-## Open Development Decisions
+## Development Decisions
 
-- First supported document format: DOCX, PDF, or both.
-- Database choice for MVP.
-- Authentication requirement for MVP.
-- Whether low-risk auto-approval is enabled immediately.
-- Confidence threshold for review routing.
-- Available institutional academic database APIs.
-- File storage location and retention policy.
+Resolved in the code as of 2026-10-08 (see `ARCHITECTURE.md`):
+
+- Document formats: DOCX, PDF, TXT and Markdown are all accepted and analysed
+  (`ALLOWED_THESIS_EXTENSIONS` in `services/submissions.py`).
+- Database: PostgreSQL with raw parameterized SQL.
+- Authentication: an MVP demo login with route-level authorization; production
+  identity management is still a known gap.
+- Low-risk auto-approval: enabled, only for low risk with high confidence, and
+  logged as a `routing_decision` of `auto_approved`.
+- File storage location: local disk under `backend/storage/` (uploads, crawler
+  downloads, second-brain artifacts).
+
+Still open:
+
+- Confidence threshold for review routing: configurable (default 0.82) but not
+  yet validated against expert verdicts.
+- Available institutional academic database APIs (Scopus, IEEE Xplore, Springer
+  Nature and SerpAPI are wired behind optional keys; ACM has no public API).
+- File retention policy: how long uploads and analyses are kept is undecided.

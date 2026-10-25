@@ -22,12 +22,15 @@ def get_assigned_supervisors(
           supervisor.username AS supervisor_username,
           supervisor.name AS supervisor_name,
           supervisor.email AS supervisor_email,
+          a.role,
           a.created_at AS assigned_at
         FROM student_supervisor_assignments a
         JOIN users supervisor ON supervisor.id = a.supervisor_id
         WHERE a.student_id = %s
           AND a.is_active = TRUE
-        ORDER BY a.created_at ASC
+        -- Main supervisor first: the student's screen should name the person
+        -- who decides before the people who advise.
+        ORDER BY CASE a.role WHEN 'main' THEN 0 ELSE 1 END, a.created_at ASC
         """,
         (student_id,),
     ).fetchall()

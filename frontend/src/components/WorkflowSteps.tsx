@@ -1,3 +1,5 @@
+import type { CSSProperties } from 'react'
+
 export type WorkflowStep = {
   label: string
   state: string
@@ -16,41 +18,30 @@ export type WorkflowStep = {
 export function WorkflowSteps({ steps }: { steps: WorkflowStep[] }) {
   return (
     <ol
-      className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4"
+      className="cycle-progress"
+      style={{ '--step-count': steps.length } as CSSProperties}
       aria-label="Workflow progress"
     >
       {steps.map((step, index) => {
-        const tone = step.active
-          ? 'border-[var(--ink-800)] bg-[var(--surface)] shadow-[inset_3px_0_0_var(--ink-800),var(--shadow-1)]'
-          : step.complete
-            ? 'border-[var(--verify-line)] bg-[var(--verify-bg)]'
-            : 'border-[var(--line)] bg-[var(--surface-sunken)]'
-
         return (
           <li
             key={step.label}
             aria-current={step.active ? 'step' : undefined}
-            className={`flex items-baseline gap-2.5 rounded-[var(--r-md)] border px-3.5 py-3 ${tone}`}
+            data-active={step.active}
+            data-complete={step.complete}
           >
             <span
-              className={`font-[family-name:var(--font-mono)] text-[0.6875rem] ${
-                step.complete ? 'text-[var(--verify)]' : 'text-[var(--text-3)]'
-              }`}
+              className="cycle-number"
+              aria-hidden="true"
             >
-              {String(index + 1).padStart(2, '0')}
+              {step.complete ? '✓' : String(index + 1).padStart(2, '0')}
             </span>
             <span className="min-w-0">
-              <span className="block font-[family-name:var(--font-ui)] text-[0.9375rem] font-semibold text-[var(--text)]">
+              <span className="cycle-label">
                 {step.label}
               </span>
               <span
-                className={`block font-[family-name:var(--font-mono)] text-[0.6875rem] uppercase tracking-[0.12em] ${
-                  step.complete
-                    ? 'text-[var(--verify)]'
-                    : step.active
-                      ? 'text-[var(--signal)]'
-                      : 'text-[var(--text-3)]'
-                }`}
+                className="cycle-state"
               >
                 {step.state}
               </span>

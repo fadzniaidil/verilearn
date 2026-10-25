@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 from dataclasses import dataclass
 from uuid import uuid4
@@ -14,7 +15,9 @@ from app.schemas.claims import (
 from app.core.config import settings
 from app.services.claims.ai_provider import PROMPT_VERSION, assess_claim_evidence
 from app.services.ai_settings import load_runtime_ai_config
-from app.services.claims.grounding import retrieve_ingested_evidence
+from app.services.claims.grounding import grounding_available, retrieve_ingested_evidence
+
+logger = logging.getLogger("verilearn.claim_analysis")
 
 ANALYZER_NAME = "local-claim-evidence-analyzer"
 ANALYZER_VERSION = "1.0.0"
@@ -42,7 +45,12 @@ def _new_id() -> str:
     return str(uuid4())
 
 
-def analyze_claims(connection: Connection, submission_id: str) -> ClaimAnalysisRunDetail:
+def analyze_claims(
+    connection: Connection,
+    submission_id: str,
+    *,
+    actor_user_id: str | None = None,
+) -> ClaimAnalysisRunDetail:
     parsed = connection.execute(
         """
         SELECT pd.id, pd.thesis_version_id, pd.extracted_text
@@ -67,14 +75,26 @@ def analyze_claims(connection: Connection, submission_id: str) -> ClaimAnalysisR
                rv.match_explanation, rv.uncertainty_flags AS verification_flags
         FROM document_references dr
         LEFT JOIN LATERAL (
+          -- Crossref only. The branching in _reference_evidence tests for
+          -- `verified` and `conflict`, which are Crossref outcomes; an
+          -- ai_plausibility row matches neither, so letting one through here
+          -- silently downgraded a verified reference to "unverified" - and
+          -- rubric relevance reads this analysis, so it reached the score.
+          -- The two sources are written in one transaction and share a
+          -- created_at to the microsecond, so the id tiebreak is what makes
+          -- this deterministic rather than a coin flip.
           SELECT status, confidence, match_explanation, uncertainty_flags
           FROM reference_verifications
-          WHERE reference_id = dr.id ORDER BY created_at DESC LIMIT 1
+          WHERE reference_id = dr.id AND source = 'crossref'
+          ORDER BY created_at DESC, id DESC LIMIT 1
         ) rv ON TRUE
         WHERE dr.parsed_document_id = %s ORDER BY dr.bibliography_index
         """,
         (parsed["id"],),
     ).fetchall()
+
+    # Reference DOIs key the vault lookup, replacing the old database link table.
+    doi_by_reference_id = {row["id"]: row["doi"] for row in references}
 
     extracted = _extract_claims(parsed["extracted_text"])
     _mark_possible_conflicts(extracted)
@@ -85,7 +105,9 @@ def analyze_claims(connection: Connection, submission_id: str) -> ClaimAnalysisR
 
     for claim in extracted:
         evidence = _align_evidence(claim, citations, references)
-        excerpts = retrieve_ingested_evidence(connection, claim.text, evidence["reference_id"])
+        excerpts = retrieve_ingested_evidence(
+            claim.text, doi_by_reference_id.get(evidence["reference_id"])
+        )
         evidence["evidence_json"]["ingested_paper_excerpts"] = excerpts
         if not excerpts:
             evidence["uncertainty_flags"].append("no_ingested_paper_evidence")
@@ -104,10 +126,13 @@ def analyze_claims(connection: Connection, submission_id: str) -> ClaimAnalysisR
     ai_used = False
     ai_error: str | None = None
     grounded = [item for item in stored if item[2]["evidence_json"]["ingested_paper_excerpts"]]
-    if ai_config.enabled and ai_config.api_key and grounded:
+    budget = max(1, settings.ai_claim_max_claims)
+    selected = _prioritise_for_ai(grounded)[:budget]
+    ai_skipped = len(grounded) - len(selected)
+    if ai_config.is_ready and selected:
         try:
-            for offset in range(0, len(grounded), max(1, settings.ai_claim_batch_size)):
-                batch = grounded[offset:offset + max(1, settings.ai_claim_batch_size)]
+            for offset in range(0, len(selected), max(1, settings.ai_claim_batch_size)):
+                batch = selected[offset:offset + max(1, settings.ai_claim_batch_size)]
                 assessments = assess_claim_evidence([
                     {
                         "item_index": index,
@@ -119,11 +144,14 @@ def analyze_claims(connection: Connection, submission_id: str) -> ClaimAnalysisR
                         "ingested_paper_excerpts": evidence["evidence_json"]["ingested_paper_excerpts"],
                     }
                     for index, (_, claim, evidence) in enumerate(batch)
-                ], ai_config)
+                ], ai_config, connection)
                 for (_, _, evidence), assessment in zip(batch, assessments, strict=True):
                     _merge_ai_assessment(evidence, assessment, ai_config.provider, ai_config.model)
             ai_used = True
         except Exception as exc:  # provider failure must not fail the analysis run
+            # Deterministic results survive, but the traceback has to go
+            # somewhere: a bare exception name gives nobody a way to diagnose it.
+            logger.exception("Claim AI assessment failed for submission %s", submission_id)
             ai_error = type(exc).__name__
 
     supported_count = sum(evidence["support_status"] == "supported" for _, _, evidence in stored)
@@ -137,10 +165,22 @@ def analyze_claims(connection: Connection, submission_id: str) -> ClaimAnalysisR
     run_flags: list[str] = []
     if not extracted:
         run_flags.append("no_claims_detected")
+    # Two different empty results, reported as two different findings. A detached
+    # vault means nothing was searched; an attached vault that returned nothing
+    # means this corpus holds no evidence bearing on these claims - which is
+    # itself worth telling a supervisor rather than leaving as silence.
+    if stored and not grounded:
+        run_flags.append(
+            "vault_not_attached" if not grounding_available() else "no_grounding_evidence_found"
+        )
     if review_count:
         run_flags.append("claims_require_human_review")
-    if ai_config.enabled and not ai_config.api_key:
+    if ai_config.enabled and not ai_config.is_ready:
         run_flags.append("ai_provider_not_configured")
+    if ai_skipped and ai_config.is_ready:
+        # Never let a budget cap read as "these claims were fine". The skipped
+        # claims keep their deterministic result and stay review-worthy.
+        run_flags.extend(["ai_assessment_capped", "claims_require_human_review"])
     if ai_error:
         run_flags.extend(["ai_analysis_unavailable", "claims_require_human_review"])
         review_count = len(stored)
@@ -188,10 +228,12 @@ def analyze_claims(connection: Connection, submission_id: str) -> ClaimAnalysisR
             )
         connection.execute(
             """
-            INSERT INTO audit_events (id, entity_type, entity_id, action, details_json)
-            VALUES (%s, 'claim_analysis_run', %s, 'claims_analyzed', %s::jsonb)
+            INSERT INTO audit_events (
+              id, actor_user_id, entity_type, entity_id, action, details_json
+            )
+            VALUES (%s, %s, 'claim_analysis_run', %s, 'claims_analyzed', %s::jsonb)
             """,
-            (_new_id(), run_id, json.dumps({
+            (_new_id(), actor_user_id, run_id, json.dumps({
                 "submission_id": submission_id, "parsed_document_id": parsed["id"],
                 "claim_count": len(stored), "review_required_count": review_count,
                 "analyzer_version": ANALYZER_VERSION,
@@ -237,6 +279,18 @@ def _extract_claims(text: str) -> list[ExtractedClaim]:
             clean = sentence.strip()
             words = _WORD.findall(clean)
             if len(words) < 6 or clean.endswith(":"):
+                continue
+            # A heading is a label, not an assertion, and headings survive into
+            # the extracted text with their markers already stripped - so the
+            # only signal left is that prose ends in terminal punctuation and a
+            # heading does not. Without this a title like "Supervisor Workload
+            # Modelling in Postgraduate Programmes" is scored as an unsupported
+            # claim and a supervisor is asked to judge it.
+            #
+            # Conservative on purpose: a sentence carrying a citation is kept
+            # whatever it ends with, because a lost full stop must not drop a
+            # real claim.
+            if not clean.endswith((".", "!", "?")) and not _CITATION.search(clean):
                 continue
             claim_type = "quantitative" if _QUANTITATIVE.search(clean) else "causal" if _CAUSAL.search(clean) else "comparative" if _COMPARATIVE.search(clean) else "factual"
             confidence = 0.9 if _CITATION.search(clean) else 0.76
@@ -323,10 +377,28 @@ def _argument_strength(claim: ExtractedClaim, evidence: dict) -> float:
     return round(max(0.0, min(base, 1.0)), 3)
 
 
-def _merge_ai_assessment(evidence: dict, assessment, provider: str = "openai", model: str | None = None) -> None:
+def _prioritise_for_ai(grounded: list) -> list:
+    """Order grounded claims by how much a second opinion would add.
+
+    A model opinion costs a CLI round trip, so the budget goes where the
+    deterministic analyzer is least certain: claims it could not support, then
+    claims that look internally contradictory, then the rest. Sorting rather than
+    filtering means a small thesis still gets every claim assessed.
+    """
+
+    def rank(item) -> tuple[int, int, int]:
+        _, claim, evidence = item
+        unsupported = 0 if evidence["support_status"] != "supported" else 1
+        conflicted = 0 if claim.consistency == "possible_conflict" else 1
+        return (unsupported, conflicted, claim.paragraph_index)
+
+    return sorted(grounded, key=rank)
+
+
+def _merge_ai_assessment(evidence: dict, assessment, provider: str = "claude_cli", model: str | None = None) -> None:
     """Attach AI evidence without allowing it to erase deterministic uncertainty."""
     evidence["evidence_json"]["ai_assessment"] = {
-        "provider": provider, "model": model or settings.openai_claim_model,
+        "provider": provider, "model": model or settings.claude_cli_model,
         "prompt_version": PROMPT_VERSION, **assessment.model_dump(exclude={"item_index"}),
     }
     available_ids = {item["evidence_id"] for item in evidence["evidence_json"].get("ingested_paper_excerpts", [])}

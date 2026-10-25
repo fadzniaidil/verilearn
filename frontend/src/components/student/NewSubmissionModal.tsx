@@ -16,6 +16,13 @@ const labelClass =
  * prefilled from the assignment when one exists — the backend needs a
  * supervisor before it accepts the submission, and a student should not have to
  * retype a name the system already knows.
+ *
+ * `openSubmissionTitles` names the theses the student already has in the cycle.
+ * A revision belongs under its own submission as a new version, and filing it
+ * here instead would start a second record with no link to the earlier
+ * analysis, feedback, or decisions — and put a fresh item in the supervisor's
+ * queue as if it were unrelated work. Nothing stops a student with genuinely
+ * separate theses from continuing, so this warns rather than blocks.
  */
 export function NewSubmissionModal({
   open,
@@ -23,6 +30,7 @@ export function NewSubmissionModal({
   setForm,
   assignedSupervisors,
   isCreating,
+  openSubmissionTitles = [],
   onClose,
   onSubmit,
 }: {
@@ -31,6 +39,8 @@ export function NewSubmissionModal({
   setForm: (form: FormState) => void
   assignedSupervisors: AssignedSupervisor[]
   isCreating: boolean
+  /** Titles of this student's submissions still in the cycle. */
+  openSubmissionTitles?: string[]
   onClose: () => void
   onSubmit: (event: FormEvent<HTMLFormElement>) => void
 }) {
@@ -45,6 +55,21 @@ export function NewSubmissionModal({
       labelledBy="new-submission-title"
     >
       <form id="new-submission-form" onSubmit={onSubmit}>
+        {openSubmissionTitles.length > 0 && (
+          <p
+            className="mb-4 rounded-[var(--r-sm)] border border-[var(--line)] bg-[var(--surface-sunken)] px-4 py-3 text-[0.875rem] leading-relaxed text-[var(--text-2)]"
+            role="status"
+          >
+            You already have{' '}
+            {openSubmissionTitles.length === 1 ? 'an open submission' : 'open submissions'}:{' '}
+            <span className="font-semibold text-[var(--text)]">
+              {openSubmissionTitles.join(', ')}
+            </span>
+            . If you are revising that work, close this and upload a new version
+            under it instead — a new submission starts a separate record and does
+            not carry over its feedback or history.
+          </p>
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label className={labelClass} htmlFor="submission-title">

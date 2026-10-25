@@ -14,6 +14,7 @@ export type PageKey =
   | 'coordinator'
   | 'menu-management'
   | 'research-papers'
+  | 'second-brain'
 
 export type FormState = {
   title: string
@@ -28,11 +29,10 @@ export type DecisionFormState = {
   supervisor_name: string
   supervisor_email: string
   comments: string
-}
-
-export type AssignmentFormState = {
-  student_username: string
-  supervisor_username: string
+  /* Per-reference verdicts, keyed by reference id. A reference absent from this
+     map was not judged, which is not the same as the supervisor agreeing with
+     the automated check - the backend stores only what is explicitly set. */
+  referenceVerdicts: Record<string, 'agree' | 'disagree' | 'unsure'>
 }
 
 export const initialForm: FormState = {
@@ -48,9 +48,6 @@ export const initialDecisionForm: DecisionFormState = {
   supervisor_name: '',
   supervisor_email: '',
   comments: '',
+  referenceVerdicts: {},
 }
 
-export const initialAssignmentForm: AssignmentFormState = {
-  student_username: 'student',
-  supervisor_username: 'supervisor',
-}

@@ -2,11 +2,50 @@ from collections import Counter
 
 from psycopg import Connection
 
+from app.services.second_brain.vault import load_papers as load_vault_papers
+from app.services.second_brain.vault import normalize_doi as normalize_vault_doi
+
 from app.schemas.second_brain import (
     KnowledgeGraphEdge,
     KnowledgeGraphNode,
     ThesisKnowledgeGraph,
 )
+
+
+
+def _append_verification(
+    nodes: list,
+    edges: list,
+    row: dict,
+    reference_id: str,
+    verification_review: bool,
+) -> None:
+    """One verification node per source, labelled with the source it came from."""
+    if not row["verification_id"]:
+        return
+    verification_id = f"verification:{row['verification_id']}"
+    nodes.append(
+        KnowledgeGraphNode(
+            id=verification_id,
+            node_type="verification",
+            label=f"{row['verification_source']}: {row['verification_status']}",
+            status=row["verification_status"],
+            confidence=row["verification_confidence"],
+            requires_human_review=verification_review or bool(row["verification_flags"]),
+            metadata={
+                "explanation": row["match_explanation"],
+                "uncertainty_flags": row["verification_flags"] or [],
+                "source": row["verification_source"],
+            },
+        )
+    )
+    edges.append(
+        KnowledgeGraphEdge(
+            source=reference_id,
+            target=verification_id,
+            relationship="checked_by",
+        )
+    )
 
 
 def get_thesis_knowledge_graph(
@@ -109,23 +148,45 @@ def get_thesis_knowledge_graph(
           rv.match_explanation, rv.uncertainty_flags AS verification_flags
         FROM document_references dr
         LEFT JOIN LATERAL (
-          SELECT id, status, confidence, source, match_explanation, uncertainty_flags
+          -- One row per source, not "the latest row". Crossref and the
+          -- fabrication check answer different questions and are written in the
+          -- same transaction with an identical created_at, so picking the
+          -- newest returned an arbitrary one of the two and the graph could
+          -- describe the same thesis differently on consecutive reads.
+          --
+          -- The node label already names its source, so both belong in the
+          -- graph: dropping one would hide evidence the reviewer is entitled
+          -- to, and this layer never guesses at missing links.
+          SELECT DISTINCT ON (source) id, status, confidence, source,
+                 match_explanation, uncertainty_flags
           FROM reference_verifications
           WHERE reference_id = dr.id
-          ORDER BY created_at DESC
-          LIMIT 1
+          ORDER BY source, created_at DESC, id DESC
         ) rv ON TRUE
         WHERE dr.parsed_document_id = %s
-        ORDER BY dr.bibliography_index, dr.id
+        ORDER BY dr.bibliography_index, dr.id, rv.source
         """,
         (context["parsed_document_id"],),
     ).fetchall()
+    # One row per (reference, verification source), so a reference with both a
+    # Crossref result and a fabrication assessment arrives twice. Emit its
+    # reference node once and a verification node per source.
+    emitted_references: set[str] = set()
     for row in reference_rows:
         reference_id = f"reference:{row['id']}"
-        verification_review = row["verification_status"] != "verified" or (
-            row["verification_confidence"] is None
+        # A reference needs review unless CROSSREF verified it with confidence.
+        # Deriving this from whichever row happened to arrive would make the flag
+        # depend on the fabrication check having run, which is unrelated to
+        # whether the source is indexed.
+        verification_review = row["verification_source"] != "crossref" or (
+            row["verification_status"] != "verified"
+            or row["verification_confidence"] is None
             or row["verification_confidence"] < 0.82
         )
+        if reference_id in emitted_references:
+            _append_verification(nodes, edges, row, reference_id, verification_review)
+            continue
+        emitted_references.add(reference_id)
         nodes.append(
             KnowledgeGraphNode(
                 id=reference_id,
@@ -148,68 +209,46 @@ def get_thesis_knowledge_graph(
                 relationship="lists_reference",
             )
         )
-        if row["verification_id"]:
-            verification_id = f"verification:{row['verification_id']}"
-            nodes.append(
-                KnowledgeGraphNode(
-                    id=verification_id,
-                    node_type="verification",
-                    label=f"{row['verification_source']}: {row['verification_status']}",
-                    status=row["verification_status"],
-                    confidence=row["verification_confidence"],
-                    requires_human_review=verification_review or bool(row["verification_flags"]),
-                    metadata={
-                        "explanation": row["match_explanation"],
-                        "uncertainty_flags": row["verification_flags"] or [],
-                    },
-                )
-            )
-            edges.append(
-                KnowledgeGraphEdge(
-                    source=reference_id,
-                    target=verification_id,
-                    relationship="checked_by",
-                )
-            )
+        _append_verification(nodes, edges, row, reference_id, verification_review)
 
-    library_rows = connection.execute(
+    # Second Brain papers come from the Obsidian vault, matched to a reference by
+    # DOI. The vault replaced a database research library; VERILEARN reads it and
+    # never writes it, so there is no ingestion state to reconcile here — only
+    # whether a human has reviewed the note, which the graph surfaces honestly.
+    reference_rows = connection.execute(
         """
-        SELECT DISTINCT
-          rlp.id, rlp.normalized_doi, rlp.title, rlp.authors_json,
-          rlp.journal_conference, rlp.publication_year, rlp.oa_status,
-          rlp.license, rlp.ingestion_status, rlp.review_status,
-          rlrl.reference_id, rlrl.match_method, rlrl.match_confidence
-        FROM research_library_reference_links rlrl
-        JOIN research_library_papers rlp ON rlp.id = rlrl.research_library_paper_id
-        JOIN document_references dr ON dr.id = rlrl.reference_id
-        WHERE dr.parsed_document_id = %s
-        ORDER BY rlp.title, rlp.id
+        SELECT id, doi
+        FROM document_references
+        WHERE parsed_document_id = %s AND doi IS NOT NULL
+        ORDER BY bibliography_index
         """,
         (context["parsed_document_id"],),
     ).fetchall()
+    papers_by_doi = {paper.doi: paper for paper in load_vault_papers() if paper.doi}
     added_library_nodes: set[str] = set()
-    for row in library_rows:
-        library_id = f"research_paper:{row['id']}"
-        requires_review = (
-            row["ingestion_status"] != "ready" or row["review_status"] != "approved"
-        )
+    for row in reference_rows:
+        paper = papers_by_doi.get(normalize_vault_doi(row["doi"]))
+        if paper is None:
+            continue
+        library_id = f"research_paper:{paper.note_id}"
+        # A note nobody has checked is not settled evidence, and the graph says so.
+        requires_review = paper.review_status in {"ai-generated", "unknown"}
         if library_id not in added_library_nodes:
             nodes.append(
                 KnowledgeGraphNode(
                     id=library_id,
                     node_type="research_paper",
-                    label=row["title"],
-                    status=row["review_status"],
-                    confidence=row["match_confidence"],
+                    label=paper.title,
+                    status=paper.review_status,
+                    confidence=None,
                     requires_human_review=requires_review,
                     metadata={
-                        "doi": row["normalized_doi"],
-                        "authors": row["authors_json"],
-                        "journal_conference": row["journal_conference"],
-                        "publication_year": row["publication_year"],
-                        "oa_status": row["oa_status"],
-                        "license": row["license"],
-                        "ingestion_status": row["ingestion_status"],
+                        "doi": paper.doi,
+                        "authors": list(paper.authors),
+                        "publication_year": paper.year,
+                        "citation_key": paper.citation_key,
+                        "evidence_strength": paper.evidence_strength,
+                        "source": "second_brain_vault",
                         "link_provenance": "exact normalized DOI",
                     },
                 )
@@ -217,7 +256,7 @@ def get_thesis_knowledge_graph(
             added_library_nodes.add(library_id)
         edges.append(
             KnowledgeGraphEdge(
-                source=f"reference:{row['reference_id']}",
+                source=f"reference:{row['id']}",
                 target=library_id,
                 relationship="matches_library_paper_by_doi",
             )

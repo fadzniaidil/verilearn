@@ -10,10 +10,15 @@ from app.schemas.scoring import (
     RubricScoreDetail,
     ScoringResult,
 )
+from app.core.config import settings
 from app.services.learning import evaluate_priority_policy, get_learning_evidence, record_policy_application
 
 
-HIGH_CONFIDENCE_THRESHOLD = 0.82
+# Kept as a module-level name because it is referenced across the codebase and in
+# the documentation, but it now reads the configured value rather than fixing it.
+# The threshold in force is written onto every risk assessment, so a routing
+# decision stays reconstructable after the setting changes.
+HIGH_CONFIDENCE_THRESHOLD = settings.high_confidence_threshold
 
 
 def _new_id() -> str:
@@ -33,8 +38,29 @@ class NoReferencesToScoreError(Exception):
         self.submission_id = submission_id
 
 
-def score_and_route_submission(connection: Connection, submission_id: str) -> ScoringResult:
-    parsed_document = _latest_parsed_document(connection, submission_id)
+class CurrentVersionNotAnalyzedError(Exception):
+    """The submission's current version has no successful parse.
+
+    Scoring used to fall back to whatever was parsed most recently for the
+    submission, which after a resubmission meant silently scoring - and
+    re-queueing - the version the student had already replaced. A supervisor
+    would then be shown a risk assessment for a draft that no longer existed,
+    labelled as the submission's current standing. Failing is the honest
+    answer: analyse the current version first.
+    """
+
+    def __init__(self, submission_id: str) -> None:
+        super().__init__(submission_id)
+        self.submission_id = submission_id
+
+
+def score_and_route_submission(
+    connection: Connection,
+    submission_id: str,
+    *,
+    actor_user_id: str | None = None,
+) -> ScoringResult:
+    parsed_document = _current_parsed_document(connection, submission_id)
     references = _references_with_latest_verifications(connection, parsed_document["id"])
     if not references:
         raise NoReferencesToScoreError(submission_id)
@@ -101,9 +127,10 @@ def score_and_route_submission(connection: Connection, submission_id: str) -> Sc
               routing_decision,
               priority,
               explanation,
-              uncertainty_flags
+              uncertainty_flags,
+              high_confidence_threshold
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)
             """,
             (
                 risk_assessment_id,
@@ -116,6 +143,7 @@ def score_and_route_submission(connection: Connection, submission_id: str) -> Sc
                 risk["priority"],
                 risk["explanation"],
                 json.dumps(score["uncertainty_flags"]),
+                risk["high_confidence_threshold"],
             ),
         )
         learning_application_id = record_policy_application(
@@ -126,10 +154,11 @@ def score_and_route_submission(connection: Connection, submission_id: str) -> Sc
         )
         review_queue_item = None
         if review_queue_item_id:
-            review_queue_item = _insert_review_queue_item(
+            review_queue_item = _upsert_review_queue_item(
                 connection,
                 review_queue_item_id=review_queue_item_id,
                 submission_id=submission_id,
+                thesis_version_id=parsed_document["thesis_version_id"],
                 parsed_document_id=parsed_document["id"],
                 risk_assessment_id=risk_assessment_id,
                 priority=risk["priority"],
@@ -147,6 +176,7 @@ def score_and_route_submission(connection: Connection, submission_id: str) -> Sc
         )
         _insert_audit_event(
             connection,
+            actor_user_id=actor_user_id,
             entity_id=risk_assessment_id,
             action="risk_routed",
             details={
@@ -170,20 +200,34 @@ def score_and_route_submission(connection: Connection, submission_id: str) -> Sc
     )
 
 
-def _latest_parsed_document(connection: Connection, submission_id: str) -> dict:
+def _current_parsed_document(connection: Connection, submission_id: str) -> dict:
+    """The parse of the submission's CURRENT version, or nothing.
+
+    Scoped to current_version_id rather than "most recent parse for this
+    submission" so a resubmission cannot be scored against the version it
+    replaced. See CurrentVersionNotAnalyzedError.
+    """
+    submission = connection.execute(
+        "SELECT current_version_id FROM submissions WHERE id = %s",
+        (submission_id,),
+    ).fetchone()
+    if submission is None:
+        raise KeyError(submission_id)
+    if submission["current_version_id"] is None:
+        raise CurrentVersionNotAnalyzedError(submission_id)
+
     row = connection.execute(
         """
         SELECT pd.id, pd.thesis_version_id, pd.status, pd.citation_count, pd.reference_count, pd.uncertainty_flags
         FROM parsed_documents pd
-        JOIN thesis_versions tv ON tv.id = pd.thesis_version_id
-        WHERE tv.submission_id = %s
+        WHERE pd.thesis_version_id = %s AND pd.status <> 'failed'
         ORDER BY pd.created_at DESC
         LIMIT 1
         """,
-        (submission_id,),
+        (submission["current_version_id"],),
     ).fetchone()
     if row is None:
-        raise KeyError(submission_id)
+        raise CurrentVersionNotAnalyzedError(submission_id)
     return row
 
 
@@ -203,15 +247,27 @@ def _references_with_latest_verifications(connection: Connection, parsed_documen
           rv.matched_title,
           rv.matched_publication_year,
           rv.matched_venue,
-          rv.uncertainty_flags AS verification_flags
+          rv.uncertainty_flags AS verification_flags,
+          plausibility.status AS plausibility_status
         FROM document_references dr
+        -- Scoped to Crossref on purpose. The AI plausibility pass writes its own
+        -- row against the same reference and is newer, so an unscoped "latest
+        -- verification" would silently replace the authoritative Crossref record
+        -- with a second opinion the rubric was never calibrated against.
         LEFT JOIN LATERAL (
           SELECT *
           FROM reference_verifications rv
-          WHERE rv.reference_id = dr.id
+          WHERE rv.reference_id = dr.id AND rv.source = 'crossref'
           ORDER BY rv.created_at DESC
           LIMIT 1
         ) rv ON TRUE
+        LEFT JOIN LATERAL (
+          SELECT status
+          FROM reference_verifications
+          WHERE reference_id = dr.id AND source = 'ai_plausibility'
+          ORDER BY created_at DESC
+          LIMIT 1
+        ) plausibility ON TRUE
         WHERE dr.parsed_document_id = %s
         ORDER BY dr.bibliography_index ASC
         """,
@@ -248,9 +304,15 @@ def _calculate_rubric(
     if any(status is None for status in verification_statuses):
         uncertainty_flags.append("unverified_references_present")
 
-    existence_score = _round_criterion(
-        [_existence_points(reference["verification_status"]) for reference in references]
-    )
+    for reference in references:
+        if reference.get("plausibility_status") == "likely_fabricated":
+            uncertainty_flags.extend(["possible_ai_hallucination", "requires_human_review"])
+        if reference["verification_status"] not in _EXISTENCE_BY_CROSSREF_STATUS:
+            # Scored conservatively in `_existence_points`; surfaced here so the
+            # gap reaches a supervisor instead of disappearing into an average.
+            uncertainty_flags.append("unknown_verification_status")
+
+    existence_score = _round_criterion([_existence_points(reference) for reference in references])
     credibility_score = _round_criterion(
         [_credibility_points(reference) for reference in references]
     )
@@ -279,7 +341,10 @@ def _calculate_rubric(
         "confidence": confidence,
         "uncertainty_flags": sorted(set(uncertainty_flags)),
         "explanation": {
-            "existence": "Based on Crossref existence states for extracted references.",
+            "existence": (
+                "Based on Crossref existence states, adjusted by the AI fabrication check "
+                "for references Crossref could not confirm."
+            ),
             "credibility": "Based on DOI, venue, and Crossref match status. Indexing beyond Crossref is not yet assessed.",
             "relevance": relevance_explanation,
             "accuracy": "Based on DOI/year conflicts and metadata agreement with Crossref.",
@@ -287,15 +352,44 @@ def _calculate_rubric(
     }
 
 
-def _existence_points(status: str | None) -> float:
-    return {
-        "verified": 5.0,
-        "uncertain": 2.5,
-        "lookup_failed": 1.5,
-        "not_found": 0.5,
-        "conflict": 0.5,
-        None: 1.0,
-    }[status]
+#: Crossref outcome -> existence points. `None` means no verification has run.
+_EXISTENCE_BY_CROSSREF_STATUS: dict[str | None, float] = {
+    "verified": 5.0,
+    "uncertain": 2.5,
+    "lookup_failed": 1.5,
+    "not_found": 0.5,
+    "conflict": 0.5,
+    None: 1.0,
+}
+
+
+def _existence_points(reference: dict) -> float:
+    """Score whether a reference exists, from Crossref first and the AI second.
+
+    Crossref is authoritative. The AI plausibility verdict only adjusts the
+    unconfirmed cases, and only in the direction its evidence supports:
+
+    - `likely_fabricated` collapses existence to zero. It is the strongest signal
+      available that the work does not exist, and it always carries a human-review
+      flag as well, so it prioritises a supervisor rather than deciding alone.
+    - `likely_genuine` partially rehabilitates a reference Crossref could not find,
+      because unindexed books, theses, and regional journals are legitimately
+      absent. It never reaches the score of an actually verified reference.
+    - `indeterminate` changes nothing, which is the point of that verdict.
+    """
+    status = reference["verification_status"]
+    if status not in _EXISTENCE_BY_CROSSREF_STATUS:
+        # Unknown status: score conservatively rather than crash a whole run, and
+        # let the flag carry it to a human instead of hiding the gap.
+        return 1.0
+    points = _EXISTENCE_BY_CROSSREF_STATUS[status]
+
+    plausibility = reference.get("plausibility_status")
+    if plausibility == "likely_fabricated":
+        return 0.0
+    if plausibility == "likely_genuine" and status != "verified":
+        return min(points + 1.0, 3.0)
+    return points
 
 
 def _credibility_points(reference: dict) -> float:
@@ -323,7 +417,7 @@ def _relevance_score(parsed_document: dict, references: list[dict], uncertainty_
     if citation_count == 0 or reference_count == 0:
         return 1
     coverage = min(citation_count, reference_count) / max(citation_count, reference_count)
-    if coverage >= 0.85:
+    if coverage >= settings.high_coverage_threshold:
         return 3
     if coverage >= 0.5:
         return 2
@@ -365,7 +459,13 @@ def _overall_confidence(
     return round(max(0.0, min(confidence, 0.99)), 3)
 
 
-def _classify_risk(total_score: int, confidence: float, uncertainty_flags: list[str]) -> dict:
+def _classify_risk(
+    total_score: int,
+    confidence: float,
+    uncertainty_flags: list[str],
+    *,
+    high_confidence_threshold: float | None = None,
+) -> dict:
     if total_score <= 8:
         risk_level = "high"
         priority = "high"
@@ -376,8 +476,15 @@ def _classify_risk(total_score: int, confidence: float, uncertainty_flags: list[
         risk_level = "low"
         priority = "normal"
 
+    # Read at call time, not at import: a configured threshold that only took
+    # effect after a restart would be a setting in name only.
+    threshold = (
+        settings.high_confidence_threshold
+        if high_confidence_threshold is None
+        else high_confidence_threshold
+    )
     review_worthy_flags = _review_worthy_flags(uncertainty_flags)
-    high_confidence = confidence >= HIGH_CONFIDENCE_THRESHOLD and not review_worthy_flags
+    high_confidence = confidence >= threshold and not review_worthy_flags
     routing_decision = (
         "auto_approved"
         if risk_level == "low" and high_confidence
@@ -400,6 +507,7 @@ def _classify_risk(total_score: int, confidence: float, uncertainty_flags: list[
         "risk_level": risk_level,
         "priority": priority,
         "routing_decision": routing_decision,
+        "high_confidence_threshold": threshold,
         "explanation": explanation,
     }
 
@@ -414,16 +522,60 @@ def _round_criterion(values: list[float]) -> int:
     return round(mean(values))
 
 
-def _insert_review_queue_item(
+def _upsert_review_queue_item(
     connection: Connection,
     *,
     review_queue_item_id: str,
     submission_id: str,
+    thesis_version_id: str,
     parsed_document_id: str,
     risk_assessment_id: str,
     priority: str,
     reason: str,
 ) -> ReviewQueueItemDetail:
+    """One open queue item per thesis version, however often scoring runs.
+
+    Re-scoring used to insert a second pending item every time, so a supervisor's
+    queue silently refilled with duplicates of work already done - including
+    drafts they had already decided on. A supervisor's attention is the scarcest
+    resource in the system, so scoring points the existing open item at the new
+    assessment instead of adding another.
+
+    An item that already carries a decision is left alone: the decision was made
+    against a specific assessment and re-opening it would erase that.
+    """
+    existing = connection.execute(
+        """
+        SELECT rqi.id, rqi.status
+        FROM review_queue_items rqi
+        JOIN risk_assessments ra ON ra.id = rqi.risk_assessment_id
+        WHERE rqi.submission_id = %s AND ra.thesis_version_id = %s
+        ORDER BY rqi.created_at DESC
+        LIMIT 1
+        """,
+        (submission_id, thesis_version_id),
+    ).fetchone()
+
+    if existing is not None and existing["status"] == "pending":
+        connection.execute(
+            """
+            UPDATE review_queue_items
+            SET risk_assessment_id = %s,
+                parsed_document_id = %s,
+                priority = %s,
+                reason = %s,
+                updated_at = NOW()
+            WHERE id = %s
+            """,
+            (risk_assessment_id, parsed_document_id, priority, reason, existing["id"]),
+        )
+        return _get_review_queue_item(connection, existing["id"])
+
+    if existing is not None:
+        # Already decided for this version. Return the decided item rather than
+        # queueing the same draft again; a new version creates a new item.
+        return _get_review_queue_item(connection, existing["id"])
+
     connection.execute(
         """
         INSERT INTO review_queue_items (
@@ -485,6 +637,7 @@ def _get_risk_assessment(connection: Connection, risk_assessment_id: str) -> Ris
           priority,
           explanation,
           uncertainty_flags,
+          high_confidence_threshold,
           created_at
         FROM risk_assessments
         WHERE id = %s
@@ -521,13 +674,14 @@ def _insert_audit_event(
     entity_id: str,
     action: str,
     details: dict,
+    actor_user_id: str | None = None,
 ) -> None:
     connection.execute(
         """
         INSERT INTO audit_events (
           id, actor_user_id, entity_type, entity_id, action, details_json
         )
-        VALUES (%s, NULL, 'risk_assessment', %s, %s, %s::jsonb)
+        VALUES (%s, %s, 'risk_assessment', %s, %s, %s::jsonb)
         """,
-        (_new_id(), entity_id, action, json.dumps(details)),
+        (_new_id(), actor_user_id, entity_id, action, json.dumps(details)),
     )
