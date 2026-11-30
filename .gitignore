@@ -33,3 +33,11 @@ brag-output*/
 
 # Real student theses: personal data, never committed.
 NALI-thesis/
+
+# Local-only material: live database dumps, NALI competition files and
+# personal utility scripts.
+dblive-*.sql
+nali/
+scripts/
+backups/
+bootstrap/
