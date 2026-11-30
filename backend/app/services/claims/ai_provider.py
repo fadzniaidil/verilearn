@@ -62,9 +62,9 @@ def _assess_with_cli(
         )
         parsed = AIAssessmentBatch.model_validate_json(output)
     except ValidationError as exc:
-        raise ValueError("The Claude CLI returned invalid structured output") from exc
+        raise ValueError("The AI CLI returned invalid structured output") from exc
     expected = set(range(len(items)))
     actual = {item.item_index for item in parsed.assessments}
     if actual != expected or len(actual) != len(parsed.assessments):
-        raise ValueError("The Claude CLI returned incomplete or duplicate item indexes")
+        raise ValueError("The AI CLI returned incomplete or duplicate item indexes")
     return sorted(parsed.assessments, key=lambda item: item.item_index)

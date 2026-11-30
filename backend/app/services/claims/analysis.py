@@ -130,29 +130,11 @@ def analyze_claims(
     selected = _prioritise_for_ai(grounded)[:budget]
     ai_skipped = len(grounded) - len(selected)
     if ai_config.is_ready and selected:
-        try:
-            for offset in range(0, len(selected), max(1, settings.ai_claim_batch_size)):
-                batch = selected[offset:offset + max(1, settings.ai_claim_batch_size)]
-                assessments = assess_claim_evidence([
-                    {
-                        "item_index": index,
-                        "claim": claim.text,
-                        "citation": evidence["evidence_json"].get("citation_text"),
-                        "reference": evidence["evidence_json"].get("reference_text"),
-                        "verification_status": evidence["verification_status"],
-                        "verification_confidence": evidence["verification_confidence"],
-                        "ingested_paper_excerpts": evidence["evidence_json"]["ingested_paper_excerpts"],
-                    }
-                    for index, (_, claim, evidence) in enumerate(batch)
-                ], ai_config, connection)
-                for (_, _, evidence), assessment in zip(batch, assessments, strict=True):
-                    _merge_ai_assessment(evidence, assessment, ai_config.provider, ai_config.model)
-            ai_used = True
-        except Exception as exc:  # provider failure must not fail the analysis run
-            # Deterministic results survive, but the traceback has to go
-            # somewhere: a bare exception name gives nobody a way to diagnose it.
-            logger.exception("Claim AI assessment failed for submission %s", submission_id)
-            ai_error = type(exc).__name__
+        for offset in range(0, len(selected), max(1, settings.ai_claim_batch_size)):
+            batch = selected[offset:offset + max(1, settings.ai_claim_batch_size)]
+            used, error = _assess_claim_batch(batch, ai_config, connection)
+            ai_used = ai_used or used
+            ai_error = ai_error or error
 
     supported_count = sum(evidence["support_status"] == "supported" for _, _, evidence in stored)
     review_count = sum(
@@ -243,6 +225,42 @@ def analyze_claims(
             })),
         )
     return _get_run(connection, run_id)
+
+
+def _assess_claim_batch(batch: list[tuple[str, ExtractedClaim, dict]], config, connection) -> tuple[bool, str | None]:
+    """Retry malformed structured output in smaller batches, preserving good results."""
+    items = [
+        {
+            "item_index": index,
+            "claim": claim.text,
+            "citation": evidence["evidence_json"].get("citation_text"),
+            "reference": evidence["evidence_json"].get("reference_text"),
+            "verification_status": evidence["verification_status"],
+            "verification_confidence": evidence["verification_confidence"],
+            "ingested_paper_excerpts": evidence["evidence_json"]["ingested_paper_excerpts"],
+        }
+        for index, (_, claim, evidence) in enumerate(batch)
+    ]
+    try:
+        assessments = assess_claim_evidence(items, config, connection)
+    except ValueError as exc:
+        if len(batch) > 1:
+            midpoint = len(batch) // 2
+            left_used, left_error = _assess_claim_batch(batch[:midpoint], config, connection)
+            right_used, right_error = _assess_claim_batch(batch[midpoint:], config, connection)
+            return left_used or right_used, left_error or right_error
+        error = type(exc).__name__
+    except Exception as exc:  # provider failure must not discard deterministic analysis
+        error = type(exc).__name__
+    else:
+        for (_, _, evidence), assessment in zip(batch, assessments, strict=True):
+            _merge_ai_assessment(evidence, assessment, config.provider, config.model)
+        return True, None
+
+    logger.warning("Claim AI assessment unavailable for %d item(s): %s", len(batch), error)
+    for _, _, evidence in batch:
+        evidence["uncertainty_flags"].append("ai_assessment_unavailable")
+    return False, error
 
 
 def get_submission_claim_analyses(connection: Connection, submission_id: str) -> SubmissionClaimAnalysis:

@@ -157,6 +157,21 @@ def _upload(client: TestClient, submission_id: str):
     )
 
 
+def test_no_bibliography_is_routed_for_review(client: TestClient) -> None:
+    student = _student(client)
+    submission_id = _submission(client, student)
+
+    response = client.post(
+        f"/api/submissions/{submission_id}/versions",
+        files={"file": ("draft.md", b"# Draft\n\nA thesis with no bibliography.\n", "text/markdown")},
+    )
+
+    assert response.status_code == 200, response.text
+    submission = client.get(f"/api/submissions/{submission_id}").json()
+    assert submission["status"] == "review_required"
+    assert "scoring" in submission["versions"][-1]["verification_error"]
+
+
 def test_upload_runs_the_check_without_the_student_asking(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

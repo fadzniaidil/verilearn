@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 /**
  * The app's one dialog shell. Submission is a short, self-contained form, so it
@@ -26,6 +27,13 @@ export function Modal({
 }) {
   const panelRef = useRef<HTMLDivElement | null>(null)
   const previouslyFocused = useRef<HTMLElement | null>(null)
+  // Callers pass inline onClose arrows; reading it through a ref keeps the
+  // effect keyed to `open` only, so a re-render while typing never re-runs it
+  // and yanks focus back to the first control (the close button).
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
 
   useEffect(() => {
     if (!open) return
@@ -37,7 +45,7 @@ export function Modal({
     firstField?.focus()
 
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') onCloseRef.current()
     }
 
     document.addEventListener('keydown', onKeyDown)
@@ -49,11 +57,14 @@ export function Modal({
       document.body.style.overflow = overflow
       previouslyFocused.current?.focus()
     }
-  }, [open, onClose])
+  }, [open])
 
   if (!open) return null
 
-  return (
+  // Portalled to <body>: an ancestor with a transform or backdrop-filter would
+  // otherwise become the containing block for `fixed`, leaving the sidebar and
+  // top bar uncovered and clickable behind the dialog.
+  return createPortal(
     <div
       className="fixed inset-0 z-[1080] flex items-start justify-center overflow-y-auto bg-[rgba(10,20,32,0.55)] px-4 py-8 backdrop-blur-[2px]"
       role="presentation"
@@ -98,6 +109,7 @@ export function Modal({
           </footer>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

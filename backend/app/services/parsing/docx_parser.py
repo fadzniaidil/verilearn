@@ -1,3 +1,4 @@
+import html
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -8,7 +9,7 @@ from app.services.parsing.markdown_converter import is_conversion_banner
 
 
 PARSER_NAME = "docx-basic-citation-parser"
-PARSER_VERSION = "0.1.0"
+PARSER_VERSION = "0.4.0"
 
 _CITATION_PATTERN = re.compile(
     r"\((?P<citation>(?:[A-Z][A-Za-z'.-]+(?: et al\.)?|[A-Z][A-Za-z'.-]+(?: & [A-Z][A-Za-z'.-]+)?)"
@@ -17,8 +18,19 @@ _CITATION_PATTERN = re.compile(
 _NARRATIVE_CITATION_PATTERN = re.compile(
     r"\b(?P<author>[A-Z][A-Za-z'.-]+(?: et al\.)?)\s+\((?P<year>(?:19|20)\d{2}[a-z]?)\)"
 )
-_YEAR_PATTERN = re.compile(r"\b((?:19|20)\d{2})\b")
+_YEAR_PATTERN = re.compile(r"\b((?:19|20)\d{2})[a-z]?\b", re.IGNORECASE)
 _DOI_PATTERN = re.compile(r"\b10\.\d{4,9}/[-._;()/:A-Z0-9]+\b", re.IGNORECASE)
+_BIBLIOGRAPHY_HEADINGS = {
+    "references", "bibliography", "reference list", "list of references", "works cited",
+}
+# The bibliography ends where the appendices begin. Without this, an appended
+# SRS or test plan - with its own "References" section - is read as citations.
+_APPENDIX_HEADING = re.compile(r"^(?:appendix|appendices|attachment|lampiran)\b", re.IGNORECASE)
+# A real reference is a few hundred characters. Anything far longer is merged
+# text (a whole appendix, several entries run together); verifying it would
+# only produce a false finding against the student.
+MAX_REFERENCE_CHARS = 1000
+MAX_REFERENCE_ENTRIES = 250
 
 
 @dataclass(frozen=True)
@@ -58,8 +70,17 @@ class ParsedDocxDocument:
 
 def parse_docx(path: Path) -> ParsedDocxDocument:
     document = Document(path)
-    paragraphs = [paragraph.text.strip() for paragraph in document.paragraphs]
-    return parse_paragraphs(paragraphs, source_format="docx")
+    paragraphs: list[str] = []
+    headings: set[int] = set()
+    for paragraph in document.paragraphs:
+        text = paragraph.text.strip()
+        if not text:
+            continue
+        style = (paragraph.style.name if paragraph.style is not None else "") or ""
+        if style.lower().startswith(("heading", "title")):
+            headings.add(len(paragraphs))
+        paragraphs.append(text)
+    return parse_paragraphs(paragraphs, source_format="docx", heading_indices=headings)
 
 
 def parse_markdown(path: Path, *, source_format: str = "md") -> ParsedDocxDocument:
@@ -75,15 +96,26 @@ def parse_markdown(path: Path, *, source_format: str = "md") -> ParsedDocxDocume
     item's bullet would otherwise end up inside a reference string.
     """
     text = path.read_text(encoding="utf-8", errors="replace")
-    paragraphs = [
-        _strip_markdown(block)
-        for block in _split_markdown_blocks(text)
+    paragraphs: list[str] = []
+    headings: set[int] = set()
+    for block in _split_markdown_blocks(text):
         # The converter's own provenance note is not part of the draft. Left in,
         # it reaches the claim extractor as two well-formed sentences and a
         # supervisor is asked to judge text the system wrote about itself.
-        if not is_conversion_banner(block)
-    ]
-    return parse_paragraphs(paragraphs, source_format=source_format)
+        if is_conversion_banner(block):
+            continue
+        stripped = _strip_markdown(block)
+        if not stripped:
+            continue
+        if _MD_HEADING.match(block):
+            headings.add(len(paragraphs))
+        paragraphs.append(stripped)
+    return parse_paragraphs(
+        paragraphs,
+        source_format=source_format,
+        heading_indices=headings,
+        bibliography_blocks_are_entries="Parser engine: `pypdfium2-text`" in text[:500],
+    )
 
 
 def _split_markdown_blocks(text: str) -> list[str]:
@@ -107,6 +139,11 @@ def _split_markdown_blocks(text: str) -> list[str]:
                 blocks.append(" ".join(current))
                 current = []
             continue
+        # Converters emit a bulleted or numbered reference list as consecutive
+        # lines with no blank line between them; each item is its own entry.
+        if current and _MD_LIST.match(stripped):
+            blocks.append(" ".join(current))
+            current = []
         current.append(stripped)
     if current:
         blocks.append(" ".join(current))
@@ -121,7 +158,9 @@ _MD_EMPHASIS = re.compile(r"(\*\*|__|\*|_|`)")
 
 
 def _strip_markdown(block: str) -> str:
-    text = _MD_QUOTE.sub("", block)
+    # Converters escape "&" as "&amp;"; left in, it breaks title matching.
+    text = html.unescape(block)
+    text = _MD_QUOTE.sub("", text)
     text = _MD_HEADING.sub("", text)
     text = _MD_LIST.sub("", text)
     # A markdown link keeps both halves: the label may be the reference title and
@@ -131,8 +170,20 @@ def _strip_markdown(block: str) -> str:
     return text.strip()
 
 
-def parse_paragraphs(paragraphs: list[str], *, source_format: str) -> ParsedDocxDocument:
-    """Citation and bibliography extraction, independent of the source format."""
+def parse_paragraphs(
+    paragraphs: list[str], *, source_format: str, heading_indices: set[int] | None = None,
+    bibliography_blocks_are_entries: bool = False,
+) -> ParsedDocxDocument:
+    """Citation and bibliography extraction, independent of the source format.
+
+    `heading_indices` marks which paragraphs were headings in the source, as
+    positions in the non-empty paragraph list. Callers that know them pass them
+    so the bibliography can end at the next section; plain text has none.
+    """
+    headings = heading_indices or set()
+    if any(not (text and text.strip()) for text in paragraphs):
+        # Indices refer to non-empty paragraphs; with blanks present they cannot be trusted.
+        headings = set()
     nonempty_paragraphs = [text.strip() for text in paragraphs if text and text.strip()]
     bibliography_start = _find_bibliography_start(nonempty_paragraphs)
     body_paragraphs = (
@@ -141,7 +192,11 @@ def parse_paragraphs(paragraphs: list[str], *, source_format: str) -> ParsedDocx
         else nonempty_paragraphs
     )
     citations = _extract_citations(body_paragraphs)
-    reference_texts = _extract_bibliography_entries(nonempty_paragraphs)
+    all_reference_texts = _extract_bibliography_entries(
+        nonempty_paragraphs, headings, blocks_are_entries=bibliography_blocks_are_entries,
+    )
+    candidate_references = all_reference_texts[:MAX_REFERENCE_ENTRIES]
+    reference_texts = [text for text in candidate_references if len(text) <= MAX_REFERENCE_CHARS]
     references = [_parse_reference(text, index) for index, text in enumerate(reference_texts, start=1)]
 
     uncertainty_flags: list[str] = []
@@ -149,6 +204,11 @@ def parse_paragraphs(paragraphs: list[str], *, source_format: str) -> ParsedDocx
         uncertainty_flags.append("no_citations_detected")
     if not reference_texts:
         uncertainty_flags.append("bibliography_not_detected")
+    if len(reference_texts) < len(candidate_references):
+        # Recorded, not hidden: a supervisor should know part of the list was unreadable.
+        uncertainty_flags.append("overlong_bibliography_entries_skipped")
+    if len(all_reference_texts) > MAX_REFERENCE_ENTRIES:
+        uncertainty_flags.append("bibliography_entry_limit_exceeded")
 
     unmatched_references = [
         reference.raw_text
@@ -204,18 +264,35 @@ def _extract_citations(paragraphs: list[str]) -> list[ParsedCitation]:
     return citations
 
 
-def _extract_bibliography_entries(paragraphs: list[str]) -> list[str]:
+def _extract_bibliography_entries(
+    paragraphs: list[str], headings: set[int] | None = None, *, blocks_are_entries: bool = False
+) -> list[str]:
+    """Entries between the bibliography heading and the next section.
+
+    The list ends at an appendix heading, or at any other heading that is not
+    itself a reference - an appended document's title, say. Converters do tag
+    some reference lines as headings, so a heading with a year or DOI is kept.
+    """
+    headings = headings or set()
     entries: list[str] = []
     in_bibliography = False
     current_entry: list[str] = []
 
-    for text in paragraphs:
+    for index, text in enumerate(paragraphs):
         normalized = text.lower().strip()
-        if normalized in {"references", "bibliography", "reference list", "works cited"}:
+        if normalized in _BIBLIOGRAPHY_HEADINGS:
             in_bibliography = True
             continue
+        if in_bibliography and len(text) <= 80 and _APPENDIX_HEADING.match(normalized):
+            break
+        if in_bibliography and index in headings and not _looks_like_reference_start(text):
+            break
 
         if not in_bibliography:
+            continue
+
+        if blocks_are_entries:
+            entries.append(text)
             continue
 
         if _looks_like_reference_start(text):
@@ -235,7 +312,7 @@ def _extract_bibliography_entries(paragraphs: list[str]) -> list[str]:
 
 def _find_bibliography_start(paragraphs: list[str]) -> int | None:
     for index, text in enumerate(paragraphs):
-        if text.lower().strip() in {"references", "bibliography", "reference list", "works cited"}:
+        if text.lower().strip() in _BIBLIOGRAPHY_HEADINGS:
             return index
     return None
 

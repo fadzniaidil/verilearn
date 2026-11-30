@@ -28,6 +28,8 @@ export function EvidenceWorkspacePanel(props: {
 
   const workspace = props.workspace
   const referencesById = new Map(workspace.references.map((reference) => [reference.id, reference]))
+  const omittedPages = workspace.parser_uncertainty_flags.find((flag) => flag.startsWith('pdf_text_layer_omitted_leading_pages:'))?.split(':')[1]
+  const unreadablePages = workspace.parser_uncertainty_flags.find((flag) => flag.startsWith('pdf_text_layer_missing_pages:'))?.split(':')[1]
   return (
     <section className="card" aria-labelledby="evidence-workspace-heading">
       <div className="card-header card-heading d-flex justify-content-between align-items-start gap-3">
@@ -42,6 +44,14 @@ export function EvidenceWorkspacePanel(props: {
         <div className="alert alert-info" role="note">
           Automated review evidence—not a final academic judgement. Uncertain and conflicting items require human review.
         </div>
+        {workspace.parser_uncertainty_flags.includes('pdf_text_layer_only') && (
+          <div className="alert alert-warning" role="note">
+            This evidence was extracted from the PDF text layer. Images and layout may be missing.
+            {omittedPages && ` ${omittedPages} leading originality-report pages were omitted.`}
+            {unreadablePages && ` ${unreadablePages} selected pages had no readable text.`}
+            {' '}Check the original PDF before deciding.
+          </div>
+        )}
         <div className="row g-3 mb-4">
           <div className="col-md-4"><StatTile label="Claims" value={String(workspace.claim_count)} /></div>
           <div className="col-md-4"><StatTile label="Require review" value={String(workspace.review_required_count)} /></div>
@@ -89,6 +99,28 @@ export function EvidenceWorkspacePanel(props: {
             )}
           </>
         )}
+        <details className="mt-4" open={!workspace.claim_analysis_run_id}>
+          <summary className="font-semibold">Extracted references ({workspace.reference_count})</summary>
+          {workspace.references.length === 0 ? (
+            <p className="text-sm text-secondary mt-3">No references were extracted from this version.</p>
+          ) : (
+            <div className="d-grid gap-2 mt-3">
+              {workspace.references.map((reference) => (
+                <article className="metric-box" key={reference.id}>
+                  <p className="text-sm font-weight-bold mb-1">{reference.title ?? reference.raw_text}</p>
+                  <p className="text-xs text-secondary mb-1">
+                    Crossref: {reference.verification_status ?? 'not checked'}
+                    {reference.plausibility_status && ` · AI plausibility: ${reference.plausibility_status}`}
+                    {reference.doi && ` · DOI: ${reference.doi}`}
+                  </p>
+                  {reference.uncertainty_flags.length > 0 && (
+                    <p className="text-xs text-secondary mb-0">Check manually: {reference.uncertainty_flags.join(', ')}</p>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+        </details>
       </div>
     </section>
   )

@@ -24,7 +24,8 @@ def get_evidence_workspace(
           student.name AS student_name,
           s.supervisor_id,
           pd.id AS parsed_document_id,
-          pd.thesis_version_id
+          pd.thesis_version_id,
+          pd.uncertainty_flags AS parser_uncertainty_flags
         FROM submissions s
         JOIN users student ON student.id = s.student_id
         JOIN parsed_documents pd ON pd.thesis_version_id = s.current_version_id

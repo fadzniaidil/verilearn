@@ -19,11 +19,15 @@ dependencies = [
 [project.optional-dependencies]
 document-conversion = [
   "docling>=2.97.0",
+  "pypdfium2>=4.30.0",
   # Torch stopped publishing Intel-macOS wheels after 2.2.2, and that torch
   # needs numpy 1.x. Pinned only for that platform (the vault's own venv runs
   # the same pair); every other platform resolves normally.
   "torch==2.2.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
   "numpy<2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+  # transformers 5 requires a newer torch and silently treats 2.2.2 as absent,
+  # so Docling's layout model fails and no PDF converts. 4.x is what the vault runs.
+  "transformers<5; sys_platform == 'darwin' and platform_machine == 'x86_64'",
 ]
 
 [dependency-groups]

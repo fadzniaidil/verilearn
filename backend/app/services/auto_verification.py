@@ -188,7 +188,7 @@ def _route_unverified_to_review(connection, *, submission_id: str) -> None:
         """
         UPDATE submissions
         SET status = 'review_required', updated_at = NOW()
-        WHERE id = %s AND status NOT IN ('approved', 'rejected')
+        WHERE id = %s AND status NOT IN ('approved', 'rejected', 'revision_required')
         """,
         (submission_id,),
     )

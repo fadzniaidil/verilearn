@@ -116,6 +116,7 @@ export type EvidenceWorkspace = {
   submission_id: string
   thesis_version_id: string
   parsed_document_id: string
+  parser_uncertainty_flags: string[]
   claim_analysis_run_id: string | null
   title: string
   student_id: string
