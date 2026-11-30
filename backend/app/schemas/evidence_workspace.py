@@ -44,6 +44,7 @@ class EvidenceWorkspace(BaseModel):
     submission_id: str
     thesis_version_id: str
     parsed_document_id: str
+    parser_uncertainty_flags: list[str] = Field(default_factory=list)
     claim_analysis_run_id: str | None
     title: str
     student_id: str
