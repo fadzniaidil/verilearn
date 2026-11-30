@@ -213,6 +213,7 @@ def test_evidence_workspace_reports_both_sources_separately(connection, seed_kwa
 
     workspace = get_evidence_workspace(connection, ids["supervisor"], ids["submission"])
 
+    assert workspace.parser_uncertainty_flags == []
     assert len(workspace.references) == 1
     reference = workspace.references[0]
     assert reference.verification_status == "verified"

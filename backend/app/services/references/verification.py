@@ -1,4 +1,5 @@
 import json
+import re
 import logging
 from dataclasses import dataclass
 from uuid import uuid4
@@ -290,7 +291,44 @@ def _work_from_cached_payload(payload: dict, lookup_type: str) -> CrossrefWork |
     return _extract_work(payload, lookup_type)
 
 
+#: Below this, Crossref's best answer to a text search is some other work, and
+#: a year or DOI difference against it says nothing about the student's source.
+SAME_WORK_TITLE_SIMILARITY = 0.85
+_URL = re.compile(r"https?://|www\.", re.IGNORECASE)
+_WEB_MARKERS = re.compile(r"available at|\[online\]|retrieved from|accessed|\(n\.d\.\)", re.IGNORECASE)
+
+
+def is_web_resource(reference: dict) -> bool:
+    """Documentation, product pages and other web sources Crossref does not index.
+
+    A URL and no DOI, written in the usual web-citation style. A journal article
+    that happens to include a publisher link still goes through Crossref first.
+    """
+    if reference.get("doi"):
+        return False
+    raw = reference.get("raw_text") or ""
+    return bool(_URL.search(raw)) and bool(_WEB_MARKERS.search(raw) or not reference.get("publication_year"))
+
+
 def _assess_crossref_match(reference: dict, lookup: CrossrefLookup) -> ReferenceVerificationResult:
+    result = _assess_crossref_lookup(reference, lookup)
+    if result.status != "verified" and is_web_resource(reference):
+        # Crossref registers scholarly works, not websites: its absence here is
+        # expected and is not evidence against the student. The AI plausibility
+        # check and the supervisor judge these sources instead.
+        return ReferenceVerificationResult(
+            source="crossref",
+            lookup=lookup,
+            status="not_found",
+            confidence=0.0,
+            explanation="Web or software documentation; Crossref does not index these, so it was not matched.",
+            uncertainty_flags=["web_resource_not_indexed"],
+            evidence_json=result.evidence_json,
+        )
+    return result
+
+
+def _assess_crossref_lookup(reference: dict, lookup: CrossrefLookup) -> ReferenceVerificationResult:
     flags: list[str] = []
     match_features = _empty_match_features(reference, lookup.work)
 
@@ -327,11 +365,27 @@ def _assess_crossref_match(reference: dict, lookup: CrossrefLookup) -> Reference
         reference["publication_year"]
         and work.publication_year == reference["publication_year"]
     )
+    # A conflict needs the record to be the same work. Crossref always returns
+    # its nearest record to a text search, so without a DOI or a near-identical
+    # title a year difference only shows the nearest record is a different work.
+    same_work = doi_matches or title_score >= SAME_WORK_TITLE_SIMILARITY
     year_conflicts = bool(
-        reference["publication_year"]
+        same_work
+        and reference["publication_year"]
         and work.publication_year
         and work.publication_year != reference["publication_year"]
     )
+
+    if not doi_matches and not reference["doi"] and title_score < 0.5:
+        return ReferenceVerificationResult(
+            source="crossref",
+            lookup=lookup,
+            status="not_found",
+            confidence=0.0,
+            explanation="Crossref's closest record is a different work, so this reference was not found there.",
+            uncertainty_flags=["crossref_closest_match_is_different_work"],
+            evidence_json=_verification_evidence(lookup, {**match_features, "title_similarity": round(title_score, 3)}),
+        )
 
     confidence = 0.1
     if doi_matches:

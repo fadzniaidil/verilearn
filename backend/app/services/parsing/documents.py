@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -40,7 +41,7 @@ def analyze_submission(
     version = connection.execute(
         """
         SELECT tv.id, tv.file_path, tv.original_filename, tv.file_mime_type,
-               tv.markdown_path, tv.markdown_status
+               tv.markdown_path, tv.markdown_status, tv.markdown_warnings
         FROM submissions s
         JOIN thesis_versions tv ON tv.id = s.current_version_id
         WHERE s.id = %s
@@ -89,6 +90,16 @@ def analyze_submission(
             )
         try:
             parsed = parse_markdown(markdown_path, source_format=source_format)
+            text_layer_flags = [
+                flag for flag in (version["markdown_warnings"] or [])
+                if flag.startswith("pdf_text_layer_")
+            ]
+            if text_layer_flags:
+                parsed = replace(
+                    parsed,
+                    status="needs_review",
+                    uncertainty_flags=[*parsed.uncertainty_flags, *text_layer_flags],
+                )
         except Exception as exc:
             return _record_failed_parse(
                 connection,
@@ -103,7 +114,10 @@ def analyze_submission(
         connection.execute(
             """
             UPDATE submissions
-            SET status = 'analyzing', updated_at = NOW()
+            SET status = CASE
+                  WHEN status IN ('approved', 'rejected', 'revision_required', 'review_required')
+                  THEN status ELSE 'analyzing' END,
+                updated_at = NOW()
             WHERE id = %s
             """,
             (submission_id,),
@@ -209,7 +223,10 @@ def analyze_submission(
         connection.execute(
             """
             UPDATE submissions
-            SET status = 'uploaded', updated_at = NOW()
+            SET status = CASE
+                  WHEN status IN ('approved', 'rejected', 'revision_required', 'review_required')
+                  THEN status ELSE 'uploaded' END,
+                updated_at = NOW()
             WHERE id = %s
             """,
             (submission_id,),

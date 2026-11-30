@@ -1,10 +1,12 @@
 from app.services.claims.analysis import (
     ExtractedClaim,
+    _assess_claim_batch,
     _extract_claims,
     _mark_possible_conflicts,
     _merge_ai_assessment,
 )
 from app.services.claims.ai_provider import AIAssessment
+from types import SimpleNamespace
 
 
 def test_extract_claims_classifies_quantitative_causal_and_factual_sentences() -> None:
@@ -111,3 +113,29 @@ def test_a_cited_sentence_survives_a_missing_full_stop() -> None:
 
     assert len(claims) == 1
     assert claims[0].confidence == 0.9
+
+
+def test_malformed_claim_batch_retries_smaller_groups(monkeypatch) -> None:
+    from app.services.claims import analysis
+
+    batch = [
+        (str(index), ExtractedClaim(f"Claim {index} is supported by evidence.", index, index, "factual", 0.9),
+         {"evidence_json": {"ingested_paper_excerpts": []}, "verification_status": "verified",
+          "verification_confidence": 0.9, "uncertainty_flags": []})
+        for index in range(4)
+    ]
+    sizes = []
+
+    def assess(items, *_args):
+        sizes.append(len(items))
+        if len(items) == 4:
+            raise ValueError("malformed JSON")
+        return [SimpleNamespace(item_index=index) for index in range(len(items))]
+
+    monkeypatch.setattr(analysis, "assess_claim_evidence", assess)
+    monkeypatch.setattr(analysis, "_merge_ai_assessment", lambda evidence, *_args: evidence.update(ai_checked=True))
+    used, error = _assess_claim_batch(batch, SimpleNamespace(provider="test", model="test"), None)
+
+    assert sizes == [4, 2, 2]
+    assert used and error is None
+    assert all(evidence.get("ai_checked") for _, _, evidence in batch)
