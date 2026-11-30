@@ -19,6 +19,8 @@ then route every uncertain case to a supervisor instead of letting AI make the f
 
 ---
 
+> 🎬 **[Watch the demo video](#demo-video)**: a 3-minute student → AI → supervisor walkthrough.
+
 ## Why VERILEARN?
 
 Students increasingly draft theses with AI help. That brings two risks: **fabricated or
@@ -138,10 +140,14 @@ cd backend && uv run pytest
 cd frontend && npm run lint && npm run build
 ```
 
-## Demo
+## Demo video
 
-A recorded student → supervisor → student walkthrough is in
-[docs/demo/verilearn-walkthrough.mp4](docs/demo/verilearn-walkthrough.mp4).
+A 3-minute walkthrough from the student's upload, through AI verification, to the
+supervisor's decision. Click the image to watch.
+
+[![Watch the VERILEARN walkthrough](docs/screenshots/00-demo-thumbnail.png)](docs/demo/verilearn-walkthrough.mp4)
+
+▶️ [docs/demo/verilearn-walkthrough.mp4](docs/demo/verilearn-walkthrough.mp4)
 
 ## Repository layout
 
@@ -149,7 +155,6 @@ A recorded student → supervisor → student walkthrough is in
 backend/    FastAPI app — api/routes, services, schemas, db/migrations
 frontend/   React app — pages, components, api, hooks, types
 docs/       Plans, diagrams, demo and review notes
-scripts/    Utility scripts
 ```
 
 ## Documentation
