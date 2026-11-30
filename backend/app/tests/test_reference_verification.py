@@ -102,7 +102,8 @@ def test_publication_year_conflict_is_flagged_as_conflict() -> None:
     assert "publication_year_conflict" in result.uncertainty_flags
 
 
-def test_weak_title_match_without_doi_is_uncertain_not_verified() -> None:
+def test_an_unrelated_nearest_record_means_not_found_not_verified() -> None:
+    """Crossref always returns its nearest record; an unrelated one is not a match."""
     reference = _reference(
         doi=None,
         title="A completely different paper about unrelated topics",
@@ -113,8 +114,52 @@ def test_weak_title_match_without_doi_is_uncertain_not_verified() -> None:
 
     result = _assess_crossref_match(reference, lookup)
 
-    assert result.status == "uncertain"
-    assert result.confidence < 0.82
+    assert result.status == "not_found"
+    assert "crossref_closest_match_is_different_work" in result.uncertainty_flags
+
+
+def test_a_year_difference_against_a_different_work_is_not_a_conflict() -> None:
+    reference = _reference(doi=None, title="Role of AI chatbots in education", publication_year=2023)
+    lookup = _lookup(work=_work(doi=None, title="AI chatbots in higher education: a review", publication_year=2019))
+
+    result = _assess_crossref_match(reference, lookup)
+
+    assert result.status != "conflict"
+    assert "publication_year_conflict" not in result.uncertainty_flags
+
+
+def test_a_year_difference_on_the_same_work_is_still_a_conflict() -> None:
+    reference = _reference(doi=None, publication_year=2019)
+    lookup = _lookup(work=_work(doi=None, publication_year=2021))
+
+    result = _assess_crossref_match(reference, lookup)
+
+    assert result.status == "conflict"
+    assert "publication_year_conflict" in result.uncertainty_flags
+
+
+def test_web_documentation_is_not_indexed_rather_than_conflicting() -> None:
+    reference = _reference(
+        doi=None,
+        title="Vite: The build tool for the web",
+        authors_text="Vite",
+        publication_year=2026,
+        raw_text="Vite (2026) Vite: The build tool for the web. Available at: https://vite.dev/",
+    )
+    lookup = _lookup(work=_work(doi=None, title="Vitamin D and bone health", publication_year=2011))
+
+    result = _assess_crossref_match(reference, lookup)
+
+    assert result.status == "not_found"
+    assert result.uncertainty_flags == ["web_resource_not_indexed"]
+
+
+def test_a_journal_article_with_a_link_is_still_verified() -> None:
+    reference = _reference(raw_text="Smith, J. (2021) Detecting hallucinated academic references. https://doi.org/10.1234/example.2021.55")
+
+    result = _assess_crossref_match(reference, _lookup(work=_work()))
+
+    assert result.status == "verified"
 
 
 def test_moderate_confidence_without_doi_is_uncertain_not_verified() -> None:

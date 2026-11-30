@@ -87,11 +87,26 @@ submit a draft that was never actually checked.
 | Markdown review copy | `backend/app/services/parsing/markdown_converter.py` |
 | Tables | `submissions`, `thesis_versions` |
 
-DOCX conversion uses the standard `python-docx` runtime dependency. PDF conversion uses
-the optional Docling `document-conversion`
-extra (`uv sync --extra document-conversion`). Conversion failures are recorded and can
-be regenerated later. Docling runs on CPU deliberately, so a mismatched local CUDA stack
-cannot break conversion.
+DOCX conversion uses the standard `python-docx` runtime dependency. Searchable PDFs use
+the `pypdfium2` text layer when at least 85% of pages have readable text; the resulting
+review copy is marked `pdf_text_layer_only`, with a missing-page count when applicable.
+When a largely scanned originality report precedes a substantial searchable thesis,
+the converter can omit that report only after explicit report markers and text-coverage
+checks; it records the number of omitted leading pages for supervisor review.
+The supervisor evidence-workspace response includes `parser_uncertainty_flags` so the
+review screen can show omitted and unreadable page counts beside the extracted evidence.
+Analysis carries those warnings into human review because images, scanned pages, and layout
+can contain evidence the text layer omits. PDFs below that threshold use the optional Docling `document-conversion` extra
+(`uv sync --extra document-conversion`) for layout extraction and OCR. The
+`parsing/docling_worker.py` subprocess runs on CPU with a 600-second timeout; PDFs over
+100 pages are deferred before OCR starts. Conversion failures are recorded for supervisor
+review and can be regenerated later with different configured limits. The worker avoids a
+mismatched local CUDA stack and prevents a stalled OCR job from blocking an upload indefinitely.
+
+The text-layer path joins wrapped bibliography lines before parsing, including DOI lines
+that follow an entry. It stops at appended requirements and design documents, and the parser
+caps a suspiciously long bibliography at 250 entries with an uncertainty flag. Re-parsing
+the same version preserves an existing review or expert-decision status.
 
 ### 1.1 Role-Aware Access Layer
 
@@ -216,6 +231,12 @@ the upload returns immediately. `thesis_versions.verification_state` moves
 `review_required` rather than leaving an unchecked draft looking clean, and on startup
 `recover_interrupted_runs` marks rows left `queued`/`running` by a restart as failed.
 Disable with `AUTO_VERIFY_ON_UPLOAD=false`.
+
+An unscorable draft (including one with no extracted bibliography) is marked
+`review_required` and audited without inventing a rubric score. It remains visible in the
+supervisor's assigned-submissions list; the scored review queue requires a risk assessment.
+Malformed structured output in a claim AI batch is retried as smaller batches. Any claim
+that still cannot be assessed retains its deterministic result and an uncertainty flag.
 
 Tables: `parsed_documents`, `citations`, `document_references`, `reference_verifications`,
 `crossref_lookup_cache`, `claim_analysis_runs`, `claims`, `claim_evidence_results`.

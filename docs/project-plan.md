@@ -143,8 +143,11 @@ Key features:
 - MVP role-aware login with student, supervisor, admin, examiner, and programme coordinator profiles.
 - Thesis draft upload with DOCX, PDF, text, and Markdown review-copy support.
 - Uploaded thesis/work files are converted into versioned Markdown review artifacts for student-readable review.
-- Document Markdown conversion should use Docling for supported thesis formats such as PDF and DOCX.
-- PDF conversion should run Docling on CPU unless the deployment GPU stack is explicitly validated.
+- Searchable PDFs should use their embedded text layer when at least 85% of pages are readable; mark this path and any missing pages for human review because figures and layout can be omitted.
+- If a scanned originality-report wrapper precedes a sufficiently readable thesis section, extract only the thesis section and explicitly flag omitted report pages and unreadable thesis pages for supervisor review.
+- PDFs without sufficient embedded text should use Docling for layout extraction and OCR. DOCX uses `python-docx`.
+- Bound Docling OCR to 100 PDF pages and 600 seconds by default; defer larger or timed-out files to supervisor review with an explicit conversion failure.
+- PDF Docling conversion should run on CPU unless the deployment GPU stack is explicitly validated.
 - Submission metadata such as title, student name, supervisor, programme, and version.
 - Upload status and analysis progress.
 

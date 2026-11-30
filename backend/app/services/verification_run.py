@@ -14,7 +14,9 @@ visibly could not run.
 """
 
 import logging
+import json
 from dataclasses import dataclass, field
+from uuid import uuid4
 
 from psycopg import Connection
 
@@ -134,6 +136,7 @@ def run_ai_verification(
             connection, submission_id, actor_user_id=actor_user_id
         )
     except NoReferencesToScoreError:
+        run.stages_failed.append("scoring")
         run.notes.append(
             "Scoring was skipped because no verifiable references were found. "
             "A supervisor should review this draft manually."
@@ -149,6 +152,26 @@ def run_ai_verification(
         )
     except Exception as exc:
         _record_failure(run, "scoring", "Scoring and routing could not run", exc)
+
+    if run.scoring is None:
+        # A parse with no usable references cannot produce a meaningful rubric
+        # score or queue item. It must still be visible as requiring review.
+        with connection.transaction():
+            routed = connection.execute(
+                "UPDATE submissions SET status = 'review_required', updated_at = NOW() "
+                "WHERE id = %s AND status NOT IN ('approved', 'rejected', 'revision_required') "
+                "RETURNING id",
+                (submission_id,),
+            ).fetchone()
+            if routed is not None:
+                connection.execute(
+                    """
+                    INSERT INTO audit_events (id, actor_user_id, entity_type, entity_id, action, details_json)
+                    VALUES (%s, %s, 'submission', %s, 'unscorable_routed_to_review', %s::jsonb)
+                    """,
+                    (str(uuid4()), actor_user_id, submission_id,
+                     json.dumps({"stages_failed": run.stages_failed})),
+                )
 
     if run.stages_failed:
         run.notes.append(

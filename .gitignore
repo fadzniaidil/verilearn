@@ -30,3 +30,6 @@ Thumbs.db
 # extraction cache under graphify-out/cache is machine-local.
 graphify-out/
 brag-output*/
+
+# Real student theses: personal data, never committed.
+NALI-thesis/

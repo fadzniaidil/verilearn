@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://root@localhost:5432/verilearn"
     upload_dir: Path = Path("storage/uploads")
     max_upload_size_bytes: int = 50 * 1024 * 1024
+    # OCR of a long, mostly scanned thesis can run for hours. Keep uploads
+    # responsive; oversized OCR jobs are stored but marked for manual review.
+    pdf_ocr_max_pages: int = 100
+    pdf_ocr_timeout_seconds: int = 600
     crawler_download_dir: Path = Path("storage/reference-crawler-downloads")
     # Supervisor-approved PDFs waiting for the Second Brain vault's own
     # `vault_manager.py` to import them. VERILEARN never writes into the vault.

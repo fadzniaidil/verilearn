@@ -817,6 +817,10 @@ def test_score_high_risk_routes_to_priority_review(client: TestClient) -> None:
     assert result["risk_assessment"]["routing_decision"] == "human_review_required"
     assert result["review_queue_item"]["priority"] == "high"
 
+    # Re-parsing the same version must not briefly make a routed case look clean.
+    assert client.post(f"/api/submissions/{submission_id}/analyze").status_code == 200
+    assert client.get(f"/api/submissions/{submission_id}").json()["status"] == "review_required"
+
 
 def test_review_queue_lists_and_shows_flagged_evidence(client: TestClient) -> None:
     submission_id = _create_review_required_submission(client)
@@ -897,6 +901,8 @@ def test_review_decision_persists_and_audits(client: TestClient) -> None:
 
     submission_response = client.get(f"/api/submissions/{submission_id}")
     assert submission_response.json()["status"] == "revision_required"
+    assert client.post(f"/api/submissions/{submission_id}/analyze").status_code == 200
+    assert client.get(f"/api/submissions/{submission_id}").json()["status"] == "revision_required"
 
     for connection in get_connection():
         # Select the event by name, not by "the most recent one". Recording a

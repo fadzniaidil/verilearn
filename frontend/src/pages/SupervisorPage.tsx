@@ -11,7 +11,7 @@ import { VersionComparisonPanel } from '../components/VersionComparisonPanel'
 import { ReviewQueueList } from '../components/ReviewQueueList'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { SupervisorDashboardPanel } from '../components/SupervisorDashboardPanel'
-import type { Dispatch, SetStateAction } from 'react'
+import { useEffect, useRef, type Dispatch, type SetStateAction } from 'react'
 
 import type { DecisionFormState } from '../types'
 import type { ThesisKnowledgeGraph } from '../api/secondBrain'
@@ -51,6 +51,13 @@ export function SupervisorPage(props: {
 }) {
   const pending = props.reviewQueue.length
   const high = props.reviewQueue.filter((item) => item.risk_level === 'high').length
+  const evidenceAnchor = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (props.isLoadingEvidenceWorkspace) {
+      evidenceAnchor.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }, [props.isLoadingEvidenceWorkspace])
 
   return (
     <>
@@ -76,7 +83,7 @@ export function SupervisorPage(props: {
         />
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-12">
+      <div ref={evidenceAnchor} className="grid gap-5 lg:grid-cols-12">
         <div className="lg:col-span-12">
           {props.thesisKnowledgeGraph || props.isLoadingThesisKnowledgeGraph ? (
             <ThesisKnowledgeGraphPanel

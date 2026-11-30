@@ -2,6 +2,17 @@
 
 ## Stable Project Context
 
+The NALI thesis development pilot (2026-10-25) uses separate, labelled local student
+records and a pilot supervisor. Real thesis files and pilot credentials are Git ignored
+under `NALI-thesis/`. Searchable PDFs use their embedded text for fast conversion, with
+missing-page and text-only warnings routed to human review; PDFs below 85% readable
+pages use Docling. Wrapped bibliography lines must stay together before Crossref lookup.
+An unscorable draft is marked `review_required` without fabricating a rubric score.
+Docling OCR runs in a CPU subprocess with configurable defaults of 100 pages and 600 seconds;
+larger or timed-out PDFs keep their original version and require supervisor review.
+For PDFs that prepend a scanned originality report, a guarded text-layer suffix path
+can extract the thesis while recording omitted leading pages and unreadable pages.
+
 Routing thresholds remain policy defaults until evaluated against a representative,
 independently adjudicated sample that includes cases the system auto-approved.
 `backend/app/services/scoring/evaluation.py` provides an offline comparison; synthetic
@@ -68,13 +79,8 @@ The repository is for VERILEARN: an AI hallucination vs student inattention dete
 
 The project plan lives at `docs/project-plan.md` and is currently the main source of truth.
 
-The repo currently has early scaffolding only:
-
-- `backend/`
-- `frontend/`
-- `docs/project-plan.md`
-- `AGENTS.md`
-- `MEMORY.md`
+The repository has a working backend and frontend. Read `ARCHITECTURE.md` for the
+current routes, tables, and known gaps before changing the implementation.
 
 ## Chosen Technology Stack
 
